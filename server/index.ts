@@ -1,0 +1,611 @@
+import "dotenv/config";
+import express, {
+  type Request,
+  type Response,
+  type NextFunction,
+} from "express";
+import { resolve, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { mkdir, realpath } from "node:fs/promises";
+import { timingSafeEqual } from "node:crypto";
+import { z, ZodError } from "zod";
+import { Store, id, now } from "./store.ts";
+import { Jobs } from "./jobs.ts";
+import { Repositories, nextDaily, safePath, inScope } from "./repositories.ts";
+import { Dsh } from "./dsh.ts";
+import { Ai } from "./ai.ts";
+import type {
+  Repo,
+  Snapshot,
+  Todo,
+  Conversation,
+  Patch,
+  KnowledgeArticle,
+  KnowledgeProposal,
+} from "./types.ts";
+
+export async function createApplication(
+  data: string,
+  options: { seed?: boolean; token?: string } = {},
+) {
+  await mkdir(data, { recursive: true });
+  data = await realpath(data);
+  const store = new Store(join(data, "knowledge.sqlite")),
+    jobs = new Jobs(store),
+    repos = new Repositories(data, store, jobs);
+  const dsh = new Dsh(
+    process.env.DSH_PATCH === "none"
+      ? undefined
+      : resolve(
+          process.env.DSH_PATCH ||
+            fileURLToPath(
+              new URL("../config/dsh-headless.yml", import.meta.url),
+            ),
+        ),
+  );
+  const ai = new Ai(store, repos, jobs, dsh),
+    app = express();
+  if (options.seed !== false) await repos.seed();
+  const token = options.token ?? process.env.COOLDEVICE_TOKEN ?? "";
+  const equal = (value: unknown) =>
+    typeof value === "string" &&
+    Buffer.byteLength(value) === Buffer.byteLength(token) &&
+    timingSafeEqual(Buffer.from(value), Buffer.from(token));
+  app.disable("x-powered-by");
+  app.use(express.json({ limit: "16mb" }));
+  app.use("/api", (req, res, next) => {
+    const origin = req.get("origin");
+    if (origin && new URL(origin).host !== req.get("host")) {
+      res.status(403).json({ error: "拒绝跨站 API 请求" });
+      return;
+    }
+    if (
+      !token &&
+      !["localhost", "127.0.0.1", "[::1]"].includes(
+        (req.get("host") ?? "").replace(/:\d+$/, ""),
+      )
+    ) {
+      res.status(403).json({ error: "非本机访问必须设置 COOLDEVICE_TOKEN" });
+      return;
+    }
+    if (req.path === "/login") {
+      next();
+      return;
+    }
+    const cookie = /(?:^|;\s*)cooldevice_token=([^;]+)/.exec(
+      req.get("cookie") ?? "",
+    )?.[1];
+    if (
+      token &&
+      !equal(req.get("authorization")?.replace(/^Bearer /, "")) &&
+      !equal(cookie)
+    ) {
+      res.status(401).json({ error: "请输入此网站配置的访问令牌" });
+      return;
+    }
+    res.setHeader("Cache-Control", "no-store");
+    next();
+  });
+  app.post("/api/login", (req, res) => {
+    if (!token || equal(req.body?.token)) {
+      res.cookie("cooldevice_token", token, {
+        httpOnly: true,
+        sameSite: "strict",
+        secure: req.secure,
+        maxAge: 12 * 3600 * 1000,
+      });
+      res.json({ ok: true });
+    } else res.status(401).json({ error: "访问令牌不正确" });
+  });
+  const getRepo = (key: string) => {
+    const r = store.repo(key);
+    if (!r) throw new Error("仓库不存在");
+    return r;
+  };
+  const getSnapshot = (key: string) => {
+    const s = store.snapshot(key);
+    if (!s) throw new Error("快照不存在");
+    return s;
+  };
+  const afterSync = (snapshot: Snapshot) => {
+    if (!store.repo(snapshot.repoId)?.autoAnalyze) return;
+    try {
+      const job = ai.startAnalyze(snapshot);
+      return `已启动后续 AI 分析任务 ${job.id}`;
+    } catch (e) {
+      return `本次未启动 AI 分析：${(e as Error).message}；待分析状态保留`;
+    }
+  };
+
+  app.get("/api/bootstrap", async (_req, res) =>
+    res.json({
+      repos: store.all<Repo>("repo"),
+      jobs: store.jobs(),
+      dsh: await dsh.health(),
+      timezone: "Asia/Shanghai",
+    }),
+  );
+  app.get("/api/repos/:id", (req, res) => {
+    const repo = getRepo(req.params.id);
+    res.json({
+      repo,
+      snapshots: store.snapshots(repo.id),
+      todos: store.todos(repo.id),
+      conversations: store.conversations(repo.id),
+      jobs: store.jobs().filter((j) => j.repoId === repo.id),
+    });
+  });
+  app.post("/api/repos", async (req, res) => {
+    const input = z
+      .object({
+        name: z.string().trim().min(1).max(100),
+        source: z.string().trim().min(1).max(2000),
+        ref: z.string().trim().min(1).max(200),
+        scopes: z.array(z.string().min(1)).min(1).max(30),
+        dailySync: z.boolean().default(false),
+        autoAnalyze: z.boolean().default(false),
+      })
+      .parse(req.body);
+    const repo = await repos.create(input);
+    const job = repos.startSync(repo.id, "full", afterSync);
+    res.status(201).json({ repo, job });
+  });
+  app.patch("/api/repos/:id", (req, res) => {
+    const repo = getRepo(req.params.id),
+      input = z
+        .object({
+          dailySync: z.boolean().optional(),
+          autoAnalyze: z.boolean().optional(),
+        })
+        .parse(req.body);
+    res.json(
+      store.put("repo", {
+        ...repo,
+        ...input,
+        nextSyncAt:
+          (input.dailySync ?? repo.dailySync)
+            ? (repo.nextSyncAt ?? nextDaily())
+            : null,
+      }),
+    );
+  });
+  app.post("/api/repos/:id/sync", (req, res) => {
+    const repo = getRepo(req.params.id);
+    const { mode } = z
+      .object({ mode: z.enum(["full", "incremental"]).default("incremental") })
+      .parse(req.body);
+    res.status(202).json(repos.startSync(repo.id, mode, afterSync));
+  });
+  app.get("/api/snapshots/:id", (req, res) => {
+    const snapshot = getSnapshot(req.params.id);
+    res.json({
+      snapshot,
+      symbols: store.symbols(snapshot.id),
+      edges: store.edges(snapshot.id),
+    });
+  });
+  app.get("/api/snapshots/:id/file", async (req, res) => {
+    const snapshot = getSnapshot(req.params.id),
+      path = z.string().parse(req.query.path);
+    res.json({
+      path,
+      content: await repos.readSource(snapshot, path),
+      symbols: store.symbols(snapshot.id).filter((s) => s.path === path),
+    });
+  });
+  app.get("/api/snapshots/:id/search", (req, res) => {
+    const s = getSnapshot(req.params.id),
+      query = z
+        .string()
+        .max(300)
+        .parse(req.query.q ?? ""),
+      prefix = z
+        .string()
+        .max(1000)
+        .parse(req.query.path ?? ""),
+      kind = z
+        .enum(["code", "files", "knowledge", "all"])
+        .parse(req.query.kind ?? "code");
+    if (prefix) safePath(prefix.replace(/\/$/, ""));
+    const files = () =>
+      s.files
+        .filter(
+          (p) =>
+            p.toLowerCase().includes(query.toLowerCase()) &&
+            (!prefix || inScope(p, [prefix])),
+        )
+        .slice(0, 100)
+        .map((path) => ({ kind: "files", path, line: 1, text: "" }));
+    if (kind === "knowledge") {
+      res.json(ai.knowledge.search(s, query, req.query.history === "1"));
+      return;
+    }
+    if (kind === "all") {
+      res.json([
+        ...ai.knowledge
+          .search(s, query, req.query.history === "1")
+          .slice(0, 30),
+        ...store
+          .search(s.id, query, prefix, 40)
+          .map((r) => ({ ...r, kind: "code" })),
+        ...files().slice(0, 20),
+      ]);
+      return;
+    }
+    res.json(
+      kind === "files"
+        ? files()
+        : store
+            .search(s.id, query, prefix)
+            .map((r) => ({ ...r, kind: "code" })),
+    );
+  });
+  app.post("/api/snapshots/:id/compilation", async (req, res) => {
+    const snapshot = getSnapshot(req.params.id),
+      input = z
+        .object({
+          database: z.unknown(),
+          sourceRoot: z.string().min(1),
+          label: z.string().min(1).max(200),
+        })
+        .parse(req.body);
+    res.json(await ai.updateCompilation(snapshot, input));
+  });
+  app.post("/api/snapshots/:id/lsp", async (req, res) => {
+    const snapshot = getSnapshot(req.params.id);
+    const q = z
+      .object({
+        method: z.enum(["definition", "references", "hover", "calls"]),
+        path: z.string(),
+        line: z.number().int().min(1),
+        column: z.number().int().min(1),
+        direction: z.enum(["incoming", "outgoing"]).default("outgoing"),
+      })
+      .parse(req.body);
+    safePath(q.path);
+    if (!snapshot.files.includes(q.path)) throw new Error("文件不属于此快照");
+    const client = repos.clangd(snapshot);
+    if (q.method === "hover") {
+      res.json({
+        contents:
+          (await client.query("hover", q.path, q.line, q.column))?.contents ??
+          null,
+        engine: "clangd",
+      });
+      return;
+    }
+    if (q.method === "calls") {
+      const result = await client.calls(q.path, q.line, q.column, q.direction);
+      res.json({
+        engine: "clangd",
+        items: (result ?? []).flatMap((item: any) => {
+          const symbol = item.from ?? item.to,
+            path = client.location(symbol.uri);
+          return path && snapshot.files.includes(path)
+            ? [
+                {
+                  name: symbol.name,
+                  path,
+                  line: symbol.selectionRange.start.line + 1,
+                  column: symbol.selectionRange.start.character + 1,
+                },
+              ]
+            : [];
+        }),
+      });
+      return;
+    }
+    const result = await client.query(q.method, q.path, q.line, q.column);
+    const locations = Array.isArray(result) ? result : result ? [result] : [];
+    res.json({
+      engine: "clangd",
+      items: locations.flatMap((loc: any) => {
+        const path = client.location(loc.uri ?? loc.targetUri),
+          range = loc.range ?? loc.targetSelectionRange ?? loc.targetRange;
+        return path && snapshot.files.includes(path) && range
+          ? [
+              {
+                path,
+                line: range.start.line + 1,
+                column: range.start.character + 1,
+              },
+            ]
+          : [];
+      }),
+    });
+  });
+  app.post("/api/snapshots/:id/analyze", (req, res) => {
+    const s = getSnapshot(req.params.id),
+      input = z
+        .object({
+          force: z.boolean().default(false),
+          symbolId: z.string().optional(),
+        })
+        .parse(req.body);
+    res.status(202).json(ai.startAnalyze(s, input.force, input.symbolId));
+  });
+  app.post("/api/snapshots/:id/review", (req, res) =>
+    res.status(202).json(ai.startReview(getSnapshot(req.params.id))),
+  );
+  app.get("/api/repos/:id/knowledge", (req, res) => {
+    const repo = getRepo(req.params.id);
+    res.json(ai.knowledge.list(repo.id));
+  });
+  app.get("/api/knowledge/:id/revisions", (req, res) => {
+    const article = store.get<KnowledgeArticle>("knowledge", req.params.id);
+    if (!article) throw new Error("知识条目不存在");
+    res.json(ai.knowledge.revisions(article));
+  });
+  app.post("/api/snapshots/:id/knowledge", (req, res) => {
+    const input = z
+      .object({ force: z.boolean().default(false) })
+      .parse(req.body);
+    res
+      .status(202)
+      .json(ai.startKnowledge(getSnapshot(req.params.id), input.force));
+  });
+  app.post("/api/knowledge", (req, res) => {
+    const input = z
+      .object({
+        snapshotId: z.string(),
+        articleId: z.string().optional(),
+        title: z.string().trim().min(1).max(160),
+        summary: z.string().max(500).default(""),
+        content: z.string().trim().min(1).max(50000),
+      })
+      .parse(req.body);
+    const snapshot = getSnapshot(input.snapshotId);
+    const existing = input.articleId
+      ? store.get<KnowledgeArticle>("knowledge", input.articleId)
+      : undefined;
+    if (
+      input.articleId &&
+      (!existing ||
+        existing.origin !== "user" ||
+        existing.snapshotId !== snapshot.id)
+    )
+      throw new Error("只能修订同一快照的个人笔记；AI 文章请另存为笔记");
+    res.status(201).json(
+      ai.knowledge.save(snapshot, {
+        seriesId: existing?.seriesId,
+        topic: "note",
+        title: input.title,
+        summary: input.summary,
+        content: input.content,
+        references: [],
+        origin: "user",
+      }),
+    );
+  });
+  app.post("/api/dsh/check", async (_req, res) => {
+    const cwd = join(data, "connection-check");
+    await mkdir(cwd, { recursive: true });
+    res.status(202).json(ai.check(cwd));
+  });
+  app.post("/api/chat", (req, res) => {
+    const input = z
+      .object({
+        repoId: z.string(),
+        snapshotId: z.string(),
+        text: z.string().trim().min(1).max(20000),
+        conversationId: z.string().optional(),
+        todoId: z.string().optional(),
+        patch: z.boolean().optional(),
+        path: z.string().optional(),
+      })
+      .parse(req.body);
+    res.status(202).json(ai.startChat(input));
+  });
+  app.get("/api/conversations/:id", (req, res) => {
+    const c = store.get<Conversation>("conversation", req.params.id);
+    if (!c) throw new Error("对话不存在");
+    res.json(c);
+  });
+  app.get("/api/conversations/:id/knowledge", (req, res) => {
+    const conversation = store.get<Conversation>("conversation", req.params.id);
+    if (!conversation) throw new Error("对话不存在");
+    res.json({
+      proposals: ai.knowledge.proposals(conversation.id),
+      articles: ai.knowledge
+        .list(conversation.repoId)
+        .filter((a) => a.snapshotId === conversation.snapshotId),
+    });
+  });
+  app.post("/api/conversations/:id/knowledge", (req, res) => {
+    const input = z
+      .object({
+        target: z.string().min(1).default("auto"),
+        instructions: z.string().max(3000).default(""),
+      })
+      .parse(req.body);
+    res.status(202).json(ai.startArchive(req.params.id, input));
+  });
+  app.get("/api/knowledge-proposals/:id", (req, res) => {
+    const proposal = store.get<KnowledgeProposal>(
+      "knowledge-proposal",
+      req.params.id,
+    );
+    if (!proposal) throw new Error("知识合并稿不存在");
+    res.json(proposal);
+  });
+  app.post("/api/knowledge-proposals/:id/accept", (req, res) => {
+    const edit = z
+      .object({
+        title: z.string().trim().min(1).max(160),
+        summary: z.string().max(500),
+        content: z.string().trim().min(1).max(50000),
+      })
+      .parse(req.body);
+    res.json(ai.knowledge.accept(req.params.id, edit));
+  });
+  app.post("/api/todos", (req, res) => {
+    const input = z
+      .object({
+        repoId: z.string(),
+        snapshotId: z.string(),
+        title: z.string().trim().min(1).max(200),
+        body: z.string().max(20000).default(""),
+        path: z.string().nullable().default(null),
+        line: z.number().int().positive().nullable().default(null),
+        priority: z.enum(["high", "medium", "low"]).default("medium"),
+      })
+      .parse(req.body);
+    const snapshot = getSnapshot(input.snapshotId);
+    if (snapshot.repoId !== input.repoId) throw new Error("仓库与快照不匹配");
+    if (input.path && !snapshot.files.includes(input.path))
+      throw new Error("文件不属于此快照");
+    const todo: Todo = {
+      ...input,
+      id: id(),
+      source: "user",
+      status: "open",
+      fingerprint: id(),
+      createdAt: now(),
+      updatedAt: now(),
+    };
+    store.put("todo", todo);
+    res.status(201).json(todo);
+  });
+  app.patch("/api/todos/:id", (req, res) => {
+    const todo = store.get<Todo>("todo", req.params.id);
+    if (!todo) throw new Error("TODO 不存在");
+    const input = z
+      .object({
+        title: z.string().trim().min(1).max(200).optional(),
+        body: z.string().max(20000).optional(),
+        status: z
+          .enum(["open", "in_progress", "resolved", "dismissed"])
+          .optional(),
+        priority: z.enum(["high", "medium", "low"]).optional(),
+      })
+      .parse(req.body);
+    res.json(store.put("todo", { ...todo, ...input, updatedAt: now() }));
+  });
+  app.get("/api/todos/:id/patches", (req, res) =>
+    res.json(store.patches(req.params.id)),
+  );
+  app.get("/api/patches/:id/download", (req, res) => {
+    const patch = store.get<Patch>("patch", req.params.id);
+    if (!patch) throw new Error("补丁不存在");
+    res.setHeader("Content-Type", "text/x-diff; charset=utf-8");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="cooldevice-${patch.baseCommit.slice(0, 8)}-v${patch.revision}.diff"`,
+    );
+    res.send(patch.diff);
+  });
+  app.get("/api/export/:id", (req, res) => {
+    const s = getSnapshot(req.params.id);
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="knowledge-${s.commit.slice(0, 12)}.json"`,
+    );
+    res.json({
+      schemaVersion: 1,
+      exportedAt: now(),
+      snapshot: s,
+      symbols: store.symbols(s.id),
+      edges: store.edges(s.id),
+      analyses: store.all<any>("analysis").filter((a) => a.snapshotId === s.id),
+      knowledge: ai.knowledge
+        .all(s.repoId)
+        .filter((a) => a.snapshotId === s.id),
+      todos: store.todos(s.repoId),
+      patches: store.all<Patch>("patch").filter((p) => p.snapshotId === s.id),
+    });
+  });
+  app.get("/api/jobs", (_req, res) => res.json(store.jobs()));
+  app.post("/api/jobs/:id/cancel", (req, res) => {
+    if (!jobs.cancel(req.params.id)) throw new Error("任务已结束或不存在");
+    res.json({ ok: true });
+  });
+  app.get("/api/events", (req, res) => {
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders();
+    res.write("event: ready\ndata: {}\n\n");
+    const listener = (job: unknown) =>
+      res.write(`event: job\ndata: ${JSON.stringify(job)}\n\n`);
+    jobs.events.on("change", listener);
+    const timer = setInterval(() => res.write(": heartbeat\n\n"), 20000);
+    req.on("close", () => {
+      clearInterval(timer);
+      jobs.events.off("change", listener);
+    });
+  });
+  app.use("/api", (_req, res) => res.status(404).json({ error: "接口不存在" }));
+  app.use((err: Error, _req: Request, res: Response, _next: NextFunction) =>
+    res.status(err instanceof ZodError ? 400 : 409).json({
+      error:
+        err instanceof ZodError
+          ? err.issues
+              .map((i) => `${i.path.join(".")}: ${i.message}`)
+              .join("; ")
+          : err.message,
+    }),
+  );
+  const scheduler = setInterval(() => {
+    for (const repo of store
+      .all<Repo>("repo")
+      .filter((r) => r.dailySync && r.nextSyncAt && r.nextSyncAt <= now())) {
+      try {
+        repos.startSync(repo.id, "incremental", afterSync);
+        store.put("repo", { ...repo, nextSyncAt: nextDaily() });
+      } catch {
+        /* A running sync owns this repo. Retry at the next tick. */
+      }
+    }
+  }, 30000);
+  scheduler.unref();
+  return {
+    app,
+    store,
+    repos,
+    jobs,
+    ai,
+    close: () => {
+      clearInterval(scheduler);
+      repos.close();
+    },
+  };
+}
+
+if (
+  process.argv[1] &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  const data = resolve(process.env.COOLDEVICE_DATA || ".cooldevice"),
+    host = process.env.HOST || "127.0.0.1",
+    port = Number(process.env.PORT) || 4310;
+  if (
+    !["127.0.0.1", "localhost", "::1"].includes(host) &&
+    !process.env.COOLDEVICE_TOKEN
+  )
+    throw new Error("监听非本机地址必须设置 COOLDEVICE_TOKEN");
+  const runtime = await createApplication(data);
+  if (process.argv.includes("--production")) {
+    runtime.app.use(express.static(resolve("dist")));
+    runtime.app.get("/{*path}", (_req, res) =>
+      res.sendFile(resolve("dist/index.html")),
+    );
+  } else {
+    const vite = await import("vite");
+    const dev = await vite.createServer({
+      server: { middlewareMode: true, hmr: { port: port + 1 } },
+      appType: "spa",
+    });
+    runtime.app.use(dev.middlewares);
+  }
+  const server = runtime.app.listen(port, host, () =>
+    console.log(`Cooldevice running at http://${host}:${port}`),
+  );
+  const stop = () => {
+    runtime.close();
+    server.close();
+    process.exit(0);
+  };
+  process.once("SIGTERM", stop);
+  process.once("SIGINT", stop);
+}

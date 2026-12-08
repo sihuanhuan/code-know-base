@@ -1,0 +1,19 @@
+# Per-launch overlay for the verified dsh 0.2.2-rc.5 profile.
+# Reads the existing credential service; contains no keys and changes no global configuration.
+- id: credentials
+  disabled: false
+# Keep this application workflow local and single-agent.
+- id: tool-subagent
+  disabled: true
+- id: tool-subagent-fork
+  disabled: true
+- id: tool-subagent-control
+  disabled: true
+- id: tool-agent-team
+  disabled: true
+- id: tool-workflow
+  disabled: true
+- id: tool-web
+  disabled: true
+- id: tool-goal
+  disabled: true
