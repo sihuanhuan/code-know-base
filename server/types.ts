@@ -72,6 +72,24 @@ export interface Message {
   text: string;
   createdAt: string;
   jobId?: string;
+  context?: ChatAttachment[];
+}
+export type ChatFocus =
+  | { kind: "article"; snapshotId: string; articleId: string; excerpt?: string }
+  | {
+      kind: "code";
+      snapshotId: string;
+      path: string;
+      line: number;
+      endLine: number;
+    };
+export interface ChatAttachment {
+  focus: ChatFocus;
+  title: string;
+  content: string;
+  commit: string;
+  buildLabel: string;
+  truncated: boolean;
 }
 export interface Conversation {
   id: string;
@@ -81,6 +99,7 @@ export interface Conversation {
   sessionId: string | null;
   messages: Message[];
   createdAt: string;
+  context?: ChatAttachment[];
 }
 export interface Patch {
   id: string;

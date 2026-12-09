@@ -4,7 +4,7 @@ export default function Md({
   navigate,
 }: {
   text: string;
-  navigate?: (path: string, line?: number, snapshot?: string) => void;
+  navigate?: (path: string, line?: number, snapshot?: string, endLine?: number) => void;
 }) {
   return (
     <div className="markdown">
@@ -19,13 +19,16 @@ export default function Md({
               return (
                 <a
                   href={href}
+                  title="预览此引用对应版本的源码"
                   onClick={(e) => {
+                    if (!navigate || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
                     e.preventDefault();
                     const u = new URL(href, location.origin);
                     navigate?.(
                       u.searchParams.get("path") ?? "",
                       Number(u.searchParams.get("line")) || 1,
                       u.searchParams.get("snapshot") ?? undefined,
+                      Number(u.searchParams.get("endLine")) || undefined,
                     );
                   }}
                 >

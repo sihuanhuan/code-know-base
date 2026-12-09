@@ -744,3 +744,171 @@ test("conversation aggregation creates a reviewable draft and preserves the targ
     runtime.ai.dsh.run = originalRun;
   }
 });
+
+test("context attachments resolve exact historical revisions and code ranges before any model work", async () => {
+  const snapshot = runtime.store.snapshot(
+    runtime.store.repo(repo.id)!.currentSnapshot!,
+  )!;
+  const first = runtime.ai.knowledge.save(snapshot, {
+    topic: "note",
+    title: "精确关注修订",
+    summary: "v1",
+    content: "原始正文：关注这个特定修订，不是同名的新文章。",
+    references: [],
+    origin: "user",
+  });
+  runtime.ai.knowledge.save(snapshot, {
+    topic: "note",
+    title: first.title,
+    summary: "v2",
+    content: "全新的修订，不能替代用户眼前的旧正文。",
+    references: [],
+    origin: "user",
+    seriesId: first.seriesId,
+  });
+  const path = "drivers/thermal/demo_cooling.c";
+  const text = (await runtime.repos.readSource(snapshot, path)).split("\n");
+  const focuses = [
+    { kind: "article", snapshotId: snapshot.id, articleId: first.id },
+    { kind: "code", snapshotId: snapshot.id, path, line: 2, endLine: 4 },
+  ];
+  const preview = await fetch(base + "/api/chat/context", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ snapshotId: snapshot.id, context: focuses }),
+  });
+  assert.equal(preview.status, 200);
+  const attachments = await preview.json();
+  assert.equal(attachments[0].content, first.content);
+  assert.equal(
+    attachments[1].content,
+    text
+      .slice(1, 4)
+      .map((s, i) => `${i + 2}: ${s}`)
+      .join("\n"),
+  );
+  const original = runtime.ai.dsh.run;
+  let prompt = "";
+  runtime.ai.dsh.run = async (options) => {
+    prompt = options.prompt;
+    return { text: "这是受控的关注内容回答。", sessionId: "focus-test" };
+  };
+  try {
+    const response = await fetch(base + "/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        repoId: repo.id,
+        snapshotId: snapshot.id,
+        text: "解释附件",
+        context: focuses,
+      }),
+    });
+    assert.equal(response.status, 202);
+    const started = await response.json();
+    assert.equal((await finishedJob(started.job.id)).status, "completed");
+    assert.ok(
+      prompt.indexOf(first.content) < prompt.indexOf("知识库上下文"),
+      "explicit focus must precede general retrieval",
+    );
+    const saved = runtime.store.get<import("../server/types.ts").Conversation>(
+      "conversation",
+      started.conversation.id,
+    )!;
+    assert.deepEqual(saved.messages[0].context, attachments);
+    const job = runtime.ai.startChat({
+      repoId: repo.id,
+      snapshotId: snapshot.id,
+      text: "继续",
+      conversationId: saved.id,
+    });
+    await finishedJob(job.job.id);
+    assert.ok(
+      prompt.includes(first.content),
+      "continuation retains the explicit focus",
+    );
+    for (const bad of [
+      [{ ...focuses[0], snapshotId: "another-snapshot" }],
+      [{ ...focuses[0], excerpt: "客户端编造的正文" }],
+      [{ ...focuses[1], path: "../../etc/passwd" }],
+      [{ ...focuses[1], endLine: 99999 }],
+    ]) {
+      const before = runtime.store.conversations(repo.id).length;
+      const rejected = await fetch(base + "/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          repoId: repo.id,
+          snapshotId: snapshot.id,
+          text: "不应运行",
+          context: bad,
+        }),
+      });
+      assert.equal(rejected.status, 409);
+      assert.equal(runtime.store.conversations(repo.id).length, before);
+    }
+  } finally {
+    runtime.ai.dsh.run = original;
+  }
+});
+
+test("classified lookup has independent categories and source backlinks use explicit versioned evidence", async () => {
+  const snapshot = runtime.store.snapshot(
+    runtime.store.repo(repo.id)!.currentSnapshot!,
+  )!;
+  const path = "drivers/thermal/demo_cooling.c";
+  const article = runtime.ai.knowledge.save(snapshot, {
+    topic: "note",
+    title: "cooling_state_to_pwm 的阅读记录",
+    summary: "精确源码引用",
+    content: `[代码](/code?${new URLSearchParams({ snapshot: snapshot.id, path, line: "2", endLine: "4" })})`,
+    references: [],
+    origin: "user",
+  });
+  const lookup = await (
+    await fetch(
+      `${base}/api/snapshots/${snapshot.id}/lookup?q=cooling_state_to_pwm&limit=1`,
+    )
+  ).json();
+  assert.deepEqual(
+    lookup.groups.map((g: any) => g.kind),
+    ["knowledge", "symbols", "code", "files"],
+  );
+  assert.equal(lookup.groups[0].items[0].articleId, article.id);
+  assert.equal(lookup.groups[1].items[0].title, "cooling_state_to_pwm");
+  assert.ok(lookup.groups[2].hasMore);
+  const related = await (
+    await fetch(
+      `${base}/api/snapshots/${snapshot.id}/related?${new URLSearchParams({ path, line: "3", endLine: "3" })}`,
+    )
+  ).json();
+  assert.ok(related.some((a: any) => a.id === article.id));
+  const unrelated = await (
+    await fetch(
+      `${base}/api/snapshots/${snapshot.id}/related?${new URLSearchParams({ path, line: "30" })}`,
+    )
+  ).json();
+  assert.ok(!unrelated.some((a: any) => a.id === article.id));
+  const revision = await (
+    await fetch(base + "/api/knowledge/" + article.id)
+  ).json();
+  assert.equal(revision.id, article.id);
+  const updated = runtime.ai.knowledge.save(snapshot, {
+    seriesId: article.seriesId,
+    topic: article.topic,
+    title: article.title,
+    summary: article.summary,
+    origin: article.origin,
+    content: "新修订不再引用此实现。",
+    references: [],
+  });
+  const history = await (
+    await fetch(
+      `${base}/api/snapshots/${snapshot.id}/related?${new URLSearchParams({ path, line: "3" })}`,
+    )
+  ).json();
+  assert.ok(
+    history.some((a: any) => a.id === article.id && a.historicalRevision),
+  );
+  assert.ok(!history.some((a: any) => a.id === updated.id));
+});

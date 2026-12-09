@@ -17,12 +17,14 @@ import {
 } from "lucide-react";
 import { api, post } from "./api";
 import Md from "./MarkdownView";
+import { readSession, useStoredState, useReadingScroll } from "./reading";
 import type {
   Repo,
   Snapshot,
   CodeSymbol,
   Job,
   KnowledgeArticle,
+  ChatFocus,
 } from "../server/types";
 
 const topicNames: Record<string, string> = {
@@ -55,8 +57,14 @@ type Props = {
   busy: boolean;
   onJob: (job: Job) => void;
   notify: (e: unknown) => void;
-  onNavigate: (path: string, line?: number, snapshot?: string) => void;
-  onAsk: (question: string, snapshotId: string) => void;
+  onNavigate: (
+    path: string,
+    line?: number,
+    snapshot?: string,
+    endLine?: number,
+  ) => void;
+  onAsk: (question: string, snapshotId: string, context?: ChatFocus[]) => void;
+  onReading?: (articleId: string, focus: ChatFocus) => void;
   initialArticleId?: string;
   onConversation: (conversationId: string, snapshotId: string) => void;
 };
@@ -72,15 +80,39 @@ export default function KnowledgeView({
   onAsk,
   initialArticleId,
   onConversation,
+  onReading,
 }: Props) {
   const opened = useRef("");
   const [articles, setArticles] = useState<KnowledgeArticle[]>([]),
-    [tab, setTab] = useState<"topics" | "functions">("topics"),
-    [query, setQuery] = useState(""),
-    [scope, setScope] = useState("current");
-  const [selectedId, setSelectedId] = useState(""),
+    [tab, setTab] = useStoredState<"topics" | "functions">(
+      `library.${repo.id}.${snapshot.id}.tab`,
+      "topics",
+    ),
+    [query, setQuery] = useStoredState(
+      `library.${repo.id}.${snapshot.id}.query`,
+      "",
+    ),
+    [scope, setScope] = useStoredState(
+      `library.${repo.id}.${snapshot.id}.scope`,
+      "current",
+    );
+  const [selectedId, setSelectedId] = useStoredState(
+      `library.${repo.id}.${snapshot.id}.selected`,
+      "",
+    ),
     [revisions, setRevisions] = useState<KnowledgeArticle[]>([]),
-    [revisionId, setRevisionId] = useState("");
+    [revisionId, setRevisionId] = useStoredState(
+      `library.${repo.id}.${snapshot.id}.revision`,
+      "",
+    );
+  const [linkedArticle, setLinkedArticle] = useState<KnowledgeArticle | null>(
+      null,
+    ),
+    [selectedExcerpt, setSelectedExcerpt] = useState(""),
+    [linkError, setLinkError] = useState("");
+  const articleScroll = useRef<HTMLDivElement>(null);
+  const readingCallback = useRef(onReading);
+  readingCallback.current = onReading;
   const [editor, setEditor] = useState<{
       articleId?: string;
       snapshotId: string;
@@ -130,15 +162,28 @@ export default function KnowledgeView({
   );
   useEffect(() => {
     if (!initialArticleId || opened.current === initialArticleId) return;
-    const article = articles.find((a) => a.id === initialArticleId);
-    if (article) {
-      setTab("topics");
-      setQuery("");
-      setScope(article.snapshotId === snapshot.id ? "current" : "all");
-      setSelectedId(article.seriesId);
-      opened.current = initialArticleId;
-    }
-  }, [initialArticleId, articles, snapshot.id]);
+    let cancelled = false;
+    setLinkError("");
+    void api<KnowledgeArticle>(`/knowledge/${initialArticleId}`)
+      .then((article) => {
+        if (cancelled) return;
+        if (article.repoId !== repo.id)
+          throw new Error("知识条目不属于当前项目");
+        setLinkedArticle(article);
+        setTab("topics");
+        setQuery("");
+        setScope(article.snapshotId === snapshot.id ? "current" : "all");
+        setSelectedId(article.seriesId);
+        setRevisionId(article.id);
+        opened.current = initialArticleId;
+      })
+      .catch((error) => {
+        if (!cancelled) setLinkError(String(error));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialArticleId, repo.id]);
   const functions = symbols.filter((s) =>
     `${s.name} ${s.path} ${s.brief ?? ""} ${s.detail ?? ""}`
       .toLowerCase()
@@ -155,10 +200,13 @@ export default function KnowledgeView({
   const article =
     revisions.find(
       (a) => a.id === revisionId && a.seriesId === active?.seriesId,
-    ) ?? active;
+    ) ??
+    (linkedArticle?.id === revisionId &&
+    linkedArticle.seriesId === active?.seriesId
+      ? linkedArticle
+      : active);
   useEffect(() => {
     setRevisions([]);
-    setRevisionId("");
     if (!active) return;
     let cancelled = false;
     void api<KnowledgeArticle[]>(`/knowledge/${active.id}/revisions`)
@@ -170,6 +218,42 @@ export default function KnowledgeView({
       cancelled = true;
     };
   }, [active?.id]);
+  useReadingScroll(
+    articleScroll,
+    article
+      ? `article.${article.id}`
+      : symbol
+        ? `symbol.${snapshot.id}.${symbol.id}`
+        : "",
+  );
+  useEffect(() => setSelectedExcerpt(""), [article?.id]);
+  useEffect(() => {
+    // Wait for a requested revision to resolve before updating the URL or global focus.
+    if (initialArticleId && opened.current !== initialArticleId) return;
+    if (
+      article &&
+      (!revisionId ||
+        article.id === revisionId ||
+        (revisions.length && !revisions.some((a) => a.id === revisionId)))
+    ) {
+      // The parent echoes the reading ID into the route. Do not refetch that echo:
+      // a late response could replace a revision the reader has just selected.
+      opened.current = article.id;
+      readingCallback.current?.(article.id, {
+        kind: "article",
+        articleId: article.id,
+        snapshotId: article.snapshotId,
+        ...(selectedExcerpt ? { excerpt: selectedExcerpt } : {}),
+      });
+    } else if (symbol)
+      readingCallback.current?.("", {
+        kind: "code",
+        snapshotId: snapshot.id,
+        path: symbol.path,
+        line: symbol.line,
+        endLine: Math.min(symbol.endLine, symbol.line + 399),
+      });
+  }, [article?.id, selectedExcerpt, symbol?.id, revisions, initialArticleId]);
   const generate = (force = false) =>
     void post<Job>(`/snapshots/${snapshot.id}/knowledge`, { force })
       .then(onJob)
@@ -189,6 +273,8 @@ export default function KnowledgeView({
       setScope(saved.snapshotId === snapshot.id ? "current" : "all");
       setQuery("");
       setSelectedId(saved.seriesId);
+      setRevisionId(saved.id);
+      setLinkedArticle(saved);
       setEditor(null);
     } catch (e) {
       notify(e);
@@ -266,6 +352,8 @@ export default function KnowledgeView({
                   key={a.id}
                   onClick={() => {
                     setSelectedId(a.seriesId);
+                    setRevisionId(a.id);
+                    setLinkedArticle(a);
                     setEditor(null);
                   }}
                 >
@@ -400,6 +488,31 @@ export default function KnowledgeView({
               </div>
             </div>
           </>
+        ) : linkError ? (
+          <div className="library-empty" role="alert">
+            无法打开指定知识修订：{linkError}
+            {filtered[0] && (
+              <button
+                onClick={() => {
+                  const available = filtered[0];
+                  opened.current = available.id;
+                  setLinkError("");
+                  setSelectedId(available.seriesId);
+                  setRevisionId(available.id);
+                  setLinkedArticle(available);
+                  readingCallback.current?.(available.id, {
+                    kind: "article",
+                    articleId: available.id,
+                    snapshotId: available.snapshotId,
+                  });
+                }}
+              >
+                浏览可用知识
+              </button>
+            )}
+          </div>
+        ) : initialArticleId && opened.current !== initialArticleId ? (
+          <div className="loading">正在读取指定知识修订…</div>
         ) : article ? (
           <>
             <div className="reader-toolbar">
@@ -435,6 +548,16 @@ export default function KnowledgeView({
                     onAsk(
                       `请结合知识条目《${article.title}》和当前源码，进一步解释其中的关键实现与未知项。`,
                       article.snapshotId,
+                      [
+                        {
+                          kind: "article",
+                          snapshotId: article.snapshotId,
+                          articleId: article.id,
+                          ...(selectedExcerpt
+                            ? { excerpt: selectedExcerpt }
+                            : {}),
+                        },
+                      ],
                     )
                   }
                 >
@@ -442,7 +565,24 @@ export default function KnowledgeView({
                 </button>
               </div>
             </div>
-            <div className="article-scroll">
+            <div
+              className="article-scroll"
+              ref={articleScroll}
+              onMouseUp={() => {
+                const selection = window.getSelection();
+                const text = selection?.toString().trim() ?? "";
+                setSelectedExcerpt(
+                  text &&
+                    text.length <= 6000 &&
+                    articleScroll.current?.contains(
+                      selection?.anchorNode ?? null,
+                    ) &&
+                    article.content.includes(text)
+                    ? text
+                    : "",
+                );
+              }}
+            >
               <article className="knowledge-article">
                 <div className="article-label">
                   <span>{topicNames[article.topic]}</span>
@@ -484,7 +624,17 @@ export default function KnowledgeView({
                     构建配置已更新，这篇文章保留原有结论，需要重新核对。可点击“重新沉淀”生成新修订。
                   </div>
                 )}
-                <Md text={article.content} navigate={onNavigate} />
+                <Md
+                  text={article.content}
+                  navigate={(path, line, version, endLine) =>
+                    onNavigate(
+                      path,
+                      line,
+                      version ?? article.snapshotId,
+                      endLine,
+                    )
+                  }
+                />
                 {article.references.length > 0 && (
                   <section className="article-sources">
                     <h3>
@@ -494,7 +644,12 @@ export default function KnowledgeView({
                       <button
                         key={i}
                         onClick={() =>
-                          onNavigate(r.path, r.line, article.snapshotId)
+                          onNavigate(
+                            r.path,
+                            r.line,
+                            article.snapshotId,
+                            r.line + r.evidence.split("\n").length - 1,
+                          )
                         }
                       >
                         <FileCode2 size={13} />
@@ -544,6 +699,13 @@ export default function KnowledgeView({
                         : onAsk(
                             `请帮助我核对个人笔记《${article.title}》中的结论。`,
                             article.snapshotId,
+                            [
+                              {
+                                kind: "article",
+                                snapshotId: article.snapshotId,
+                                articleId: article.id,
+                              },
+                            ],
                           )
                     }
                     disabled={
@@ -582,7 +744,7 @@ export default function KnowledgeView({
                 查看源码 <ArrowUpRight size={13} />
               </button>
             </div>
-            <div className="article-scroll">
+            <div className="article-scroll" ref={articleScroll}>
               <article className="knowledge-article">
                 <div className="article-label">
                   <span>
@@ -620,6 +782,18 @@ export default function KnowledgeView({
                       onAsk(
                         `请解释 ${symbol.name} 的设计目的、调用关系与边界条件。`,
                         snapshot.id,
+                        [
+                          {
+                            kind: "code",
+                            snapshotId: snapshot.id,
+                            path: symbol.path,
+                            line: symbol.line,
+                            endLine: Math.min(
+                              symbol.endLine,
+                              symbol.line + 399,
+                            ),
+                          },
+                        ],
                       )
                     }
                   >

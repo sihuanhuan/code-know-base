@@ -14,6 +14,7 @@ import { Jobs } from "./jobs.ts";
 import { Repositories, nextDaily, safePath, inScope } from "./repositories.ts";
 import { Dsh } from "./dsh.ts";
 import { Ai } from "./ai.ts";
+import { resolveContext, focusSchema, articleLinks } from "./context.ts";
 import type {
   Repo,
   Snapshot,
@@ -240,6 +241,146 @@ export async function createApplication(
             .map((r) => ({ ...r, kind: "code" })),
     );
   });
+  app.get("/api/snapshots/:id/lookup", (req, res) => {
+    const snapshot = getSnapshot(req.params.id);
+    const q = z
+      .string()
+      .trim()
+      .max(300)
+      .parse(req.query.q ?? "");
+    const prefix = z
+      .string()
+      .max(1000)
+      .parse(req.query.path ?? "");
+    if (prefix) safePath(prefix.replace(/\/$/, ""));
+    const limit = z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(60)
+      .parse(req.query.limit ?? 6);
+    const kind = z
+      .enum(["all", "knowledge", "symbols", "code", "files"])
+      .parse(req.query.kind ?? "all");
+    const needle = q.toLowerCase();
+    const groups: {
+      kind: string;
+      label: string;
+      items: unknown[];
+      hasMore: boolean;
+    }[] = [];
+    const add = (key: string, label: string, rows: unknown[]) => {
+      if (kind === "all" || kind === key)
+        groups.push({
+          kind: key,
+          label,
+          items: rows.slice(0, limit),
+          hasMore: rows.length > limit,
+        });
+    };
+    if (q) {
+      add(
+        "knowledge",
+        "知识文章与笔记",
+        ai.knowledge.search(snapshot, q, req.query.history === "1"),
+      );
+      add(
+        "symbols",
+        "函数与符号",
+        store
+          .symbols(snapshot.id)
+          .filter(
+            (s) =>
+              (!prefix || inScope(s.path, [prefix])) &&
+              `${s.name} ${s.signature}`.toLowerCase().includes(needle),
+          )
+          .sort(
+            (a, b) =>
+              Number(b.name.toLowerCase() === needle) -
+              Number(a.name.toLowerCase() === needle),
+          )
+          .map((s) => ({
+            kind: "symbols",
+            title: s.name,
+            path: s.path,
+            line: s.line,
+            endLine: s.endLine,
+            text: s.brief ?? s.signature,
+            snapshotId: snapshot.id,
+          })),
+      );
+      add(
+        "code",
+        "代码内容",
+        store
+          .search(snapshot.id, q, prefix, limit + 1)
+          .map((r) => ({ ...r, kind: "code", snapshotId: snapshot.id })),
+      );
+      add(
+        "files",
+        "文件路径",
+        snapshot.files
+          .filter(
+            (p) =>
+              p.toLowerCase().includes(needle) &&
+              (!prefix || inScope(p, [prefix])),
+          )
+          .slice(0, limit + 1)
+          .map((path) => ({
+            kind: "files",
+            path,
+            line: 1,
+            text: "",
+            snapshotId: snapshot.id,
+          })),
+      );
+    }
+    res.json({ snapshotId: snapshot.id, commit: snapshot.commit, groups });
+  });
+  app.get("/api/snapshots/:id/related", (req, res) => {
+    const snapshot = getSnapshot(req.params.id);
+    const path = safePath(z.string().parse(req.query.path));
+    if (!snapshot.files.includes(path)) throw new Error("文件不属于该快照");
+    const line = z.coerce
+      .number()
+      .int()
+      .positive()
+      .optional()
+      .parse(req.query.line);
+    const endLine =
+      z.coerce.number().int().positive().optional().parse(req.query.endLine) ??
+      line;
+    if (line && endLine! < line) throw new Error("引用范围无效");
+    const latest = new Map(
+      ai.knowledge.list(snapshot.repoId).map((a) => [a.seriesId, a.id]),
+    );
+    const matches = new Map<string, KnowledgeArticle>();
+    for (const article of ai.knowledge.all(snapshot.repoId)) {
+      if (
+        !articleLinks(article).some(
+          (r) =>
+            r.snapshotId === snapshot.id &&
+            r.path === path &&
+            (!line || (r.line <= endLine! && r.endLine >= line)),
+        )
+      )
+        continue;
+      const previous = matches.get(article.seriesId);
+      if (!previous || article.revision > previous.revision)
+        matches.set(article.seriesId, article);
+    }
+    res.json(
+      [...matches.values()].map((a) => ({
+        id: a.id,
+        title: a.title,
+        snapshotId: a.snapshotId,
+        revision: a.revision,
+        status: a.status,
+        summary: a.summary,
+        historicalRevision: latest.get(a.seriesId) !== a.id,
+      })),
+    );
+  });
   app.post("/api/snapshots/:id/compilation", async (req, res) => {
     const snapshot = getSnapshot(req.params.id),
       input = z
@@ -336,6 +477,11 @@ export async function createApplication(
     if (!article) throw new Error("知识条目不存在");
     res.json(ai.knowledge.revisions(article));
   });
+  app.get("/api/knowledge/:id", (req, res) => {
+    const article = store.get<KnowledgeArticle>("knowledge", req.params.id);
+    if (!article) throw new Error("知识修订不存在");
+    res.json(article);
+  });
   app.post("/api/snapshots/:id/knowledge", (req, res) => {
     const input = z
       .object({ force: z.boolean().default(false) })
@@ -382,7 +528,20 @@ export async function createApplication(
     await mkdir(cwd, { recursive: true });
     res.status(202).json(ai.check(cwd));
   });
-  app.post("/api/chat", (req, res) => {
+  app.post("/api/chat/context", async (req, res) => {
+    const input = z
+      .object({ snapshotId: z.string(), context: z.array(focusSchema).max(6) })
+      .parse(req.body);
+    res.json(
+      await resolveContext(
+        store,
+        repos,
+        getSnapshot(input.snapshotId),
+        input.context,
+      ),
+    );
+  });
+  app.post("/api/chat", async (req, res) => {
     const input = z
       .object({
         repoId: z.string(),
@@ -392,9 +551,18 @@ export async function createApplication(
         todoId: z.string().optional(),
         patch: z.boolean().optional(),
         path: z.string().optional(),
+        context: z.array(focusSchema).max(6).optional(),
       })
       .parse(req.body);
-    res.status(202).json(ai.startChat(input));
+    const snapshot = getSnapshot(input.snapshotId);
+    const fingerprint = ai.knowledge.fingerprint(snapshot);
+    const context =
+      input.context === undefined
+        ? undefined
+        : await resolveContext(store, repos, snapshot, input.context);
+    if (fingerprint !== ai.knowledge.fingerprint(getSnapshot(input.snapshotId)))
+      throw new Error("构建上下文已变更，请重新发送问题");
+    res.status(202).json(ai.startChat({ ...input, context }));
   });
   app.get("/api/conversations/:id", (req, res) => {
     const c = store.get<Conversation>("conversation", req.params.id);

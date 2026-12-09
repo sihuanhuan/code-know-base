@@ -17,12 +17,15 @@ import {
 import ArchiveDialog from "./ArchiveDialog";
 import { api, post } from "./api";
 import Md from "./MarkdownView";
+import { readSession, writeSession } from "./reading";
 import type {
   Repo,
   Snapshot,
   Conversation,
   Job,
   KnowledgeArticle,
+  ChatFocus,
+  ChatAttachment,
 } from "../server/types";
 type Props = {
   repo: Repo;
@@ -31,7 +34,15 @@ type Props = {
   conversations: Conversation[];
   jobs: Job[];
   busy: boolean;
-  starter?: { id: number; text: string; snapshotId: string };
+  starter?: {
+    id: number;
+    text: string;
+    snapshotId: string;
+    context?: ChatFocus[];
+  };
+  currentFocus?: ChatFocus;
+  visible?: boolean;
+  onActive?: (id: string, snapshotId: string) => void;
   onJob: (job: Job) => void;
   notify: (e: unknown) => void;
   onNavigate: (path: string, line?: number, snapshot?: string) => void;
@@ -57,16 +68,70 @@ export default function ChatWorkspace({
   onConsumeStarter,
   initialConversationId,
   onOpenArticle,
+  currentFocus,
+  onActive,
+  visible,
 }: Props) {
-  const [activeId, setActiveId] = useState(initialConversationId ?? ""),
+  const [remembered] = useState(() => {
+    const last = readSession(`chat.${repo.id}`, {
+      activeId: "",
+      snapshotId: snapshot.id,
+      draft: "",
+      focuses: [] as ChatFocus[],
+    });
+    if (initialConversationId && initialConversationId !== last.activeId) {
+      const saved = readSession<{
+        draft: string;
+        focuses: ChatFocus[];
+        snapshotId?: string;
+      } | null>(`draft.${repo.id}.${initialConversationId}`, null);
+      return {
+        activeId: initialConversationId,
+        snapshotId: saved?.snapshotId ?? snapshot.id,
+        draft: saved?.draft ?? "",
+        focuses: saved?.focuses ?? [],
+        hydrated: !!saved,
+      };
+    }
+    return { ...last, hydrated: true };
+  });
+  const hydrated = useRef(remembered.hydrated ? remembered.activeId : "");
+  const autoAttach = useRef(!readSession(`chat.${repo.id}`, null));
+  const [activeId, setActiveId] = useState(
+      initialConversationId || remembered.activeId,
+    ),
     [active, setActive] = useState<Conversation | null>(null),
-    [draft, setDraft] = useState(""),
+    [draft, setDraft] = useState(remembered.draft),
     [historyQuery, setHistoryQuery] = useState("");
   const [local, setLocal] = useState<Conversation[]>([]),
-    [newSnapshot, setNewSnapshot] = useState(snapshot.id),
+    [newSnapshot, setNewSnapshot] = useState(remembered.snapshotId),
     [submitting, setSubmitting] = useState(false),
     [articles, setArticles] = useState<KnowledgeArticle[]>([]);
   const [archiving, setArchiving] = useState(false);
+  const [focuses, setFocuses] = useState<ChatFocus[]>(remembered.focuses),
+    [attachments, setAttachments] = useState<ChatAttachment[]>([]),
+    [contextError, setContextError] = useState(""),
+    [contextLoading, setContextLoading] = useState(false),
+    [focusNotice, setFocusNotice] = useState("");
+  const draftRef = useRef({ draft, focuses, snapshotId: newSnapshot });
+  draftRef.current = {
+    draft,
+    focuses,
+    snapshotId: active?.snapshotId ?? newSnapshot,
+  };
+  const saveDraft = () =>
+    writeSession(`draft.${repo.id}.${activeId || "new"}`, draftRef.current);
+  useEffect(() => {
+    const state = {
+      activeId,
+      snapshotId: active?.snapshotId ?? newSnapshot,
+      draft,
+      focuses,
+    };
+    writeSession(`chat.${repo.id}`, state);
+    if (!activeId || active?.id === activeId)
+      writeSession(`draft.${repo.id}.${activeId || "new"}`, state);
+  }, [activeId, newSnapshot, active?.snapshotId, draft, focuses]);
   const end = useRef<HTMLDivElement>(null);
   const completed = jobs
     .filter((j) => j.status !== "running")
@@ -97,20 +162,22 @@ export default function ChatWorkspace({
       j.status !== "running",
   );
   useEffect(() => {
-    if (initialConversationId) setActiveId(initialConversationId);
+    if (initialConversationId && initialConversationId !== activeId) {
+      saveDraft();
+      const saved = readSession<{ draft: string; focuses: ChatFocus[] } | null>(
+        `draft.${repo.id}.${initialConversationId}`,
+        null,
+      );
+      hydrated.current = saved ? initialConversationId : "";
+      setDraft(saved?.draft ?? "");
+      setFocuses(saved?.focuses ?? []);
+      setActive(null);
+      setActiveId(initialConversationId);
+    }
   }, [initialConversationId]);
   useEffect(() => {
-    if (location.pathname !== "/chat") return;
-    const params = new URLSearchParams(location.search);
-    if (activeId) params.set("conversation", activeId);
-    else params.delete("conversation");
-    if (active?.snapshotId) params.set("snapshot", active.snapshotId);
-    window.history.replaceState(
-      null,
-      "",
-      "/chat" + (params.size ? "?" + params : ""),
-    );
-  }, [activeId, active?.snapshotId]);
+    onActive?.(activeId, active?.snapshotId ?? newSnapshot);
+  }, [activeId, active?.snapshotId, newSnapshot]);
   useEffect(() => {
     if (!activeId) return;
     let cancelled = false;
@@ -118,6 +185,10 @@ export default function ChatWorkspace({
       .then((c) => {
         if (!cancelled) {
           setActive(c);
+          if (hydrated.current !== c.id) {
+            hydrated.current = c.id;
+            setFocuses((c.context ?? []).map((a) => a.focus));
+          }
           setLocal((prev) => [c, ...prev.filter((p) => p.id !== c.id)]);
         }
       })
@@ -139,28 +210,75 @@ export default function ChatWorkspace({
   }, [repo.id, completed]);
   useEffect(() => {
     if (starter) {
+      saveDraft();
       setActiveId("");
       setActive(null);
       setNewSnapshot(starter.snapshotId);
       setDraft(starter.text);
+      setFocuses(starter.context ?? []);
       onConsumeStarter();
     }
   }, [starter?.id]);
   useEffect(() => {
-    if (!activeId && !starter) setNewSnapshot(snapshot.id);
+    if (!activeId && !starter && !focuses.length && !draft)
+      setNewSnapshot(snapshot.id);
   }, [snapshot.id]);
+  useEffect(() => {
+    if (
+      visible &&
+      autoAttach.current &&
+      currentFocus &&
+      !activeId &&
+      !focuses.length &&
+      !draft
+    ) {
+      setNewSnapshot(currentFocus.snapshotId);
+      setFocuses([currentFocus]);
+    }
+    if (visible) autoAttach.current = false;
+  }, [visible]);
+  useEffect(() => {
+    let cancelled = false;
+    setContextError("");
+    setFocusNotice("");
+    setAttachments([]);
+    if (!focuses.length) {
+      setContextLoading(false);
+      return;
+    }
+    setContextLoading(true);
+    void post<ChatAttachment[]>("/chat/context", {
+      snapshotId: currentSnapshot,
+      context: focuses,
+    })
+      .then((rows) => {
+        if (!cancelled) setAttachments(rows);
+      })
+      .catch((e) => {
+        if (!cancelled) setContextError(String(e));
+      })
+      .finally(() => {
+        if (!cancelled) setContextLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [focuses, currentSnapshot]);
   useEffect(() => {
     end.current?.scrollIntoView({ block: "nearest" });
   }, [active?.messages.length, activeJob?.events.length]);
   const fresh = () => {
+    saveDraft();
+    autoAttach.current = false;
     setActiveId("");
     setActive(null);
     setDraft("");
-    setNewSnapshot(snapshot.id);
+    setNewSnapshot(currentFocus?.snapshotId ?? snapshot.id);
+    setFocuses(currentFocus ? [currentFocus] : []);
   };
   const send = async () => {
     const text = draft.trim();
-    if (!text || busy || submitting) return;
+    if (!text || busy || submitting || contextLoading || contextError) return;
     setSubmitting(true);
     try {
       const result = await post<{ job: Job; conversation: Conversation }>(
@@ -171,8 +289,10 @@ export default function ChatWorkspace({
           text,
           conversationId: activeId || undefined,
           todoId: active?.todoId ?? undefined,
+          context: focuses,
         },
       );
+      hydrated.current = result.conversation.id;
       setActiveId(result.conversation.id);
       setActive(result.conversation);
       setLocal((prev) => [
@@ -180,6 +300,11 @@ export default function ChatWorkspace({
         ...prev.filter((c) => c.id !== result.conversation.id),
       ]);
       setDraft("");
+      writeSession(`draft.${repo.id}.${result.conversation.id}`, {
+        draft: "",
+        focuses,
+        snapshotId: currentSnapshot,
+      });
       onJob(result.job);
     } catch (e) {
       notify(e);
@@ -219,9 +344,16 @@ export default function ChatWorkspace({
               key={c.id}
               className={`history-item ${c.id === activeId ? "active" : ""}`}
               onClick={() => {
+                saveDraft();
+                hydrated.current = c.id;
                 setActive(c);
                 setActiveId(c.id);
-                setDraft("");
+                const saved = readSession(`draft.${repo.id}.${c.id}`, {
+                  draft: "",
+                  focuses: (c.context ?? []).map((a) => a.focus),
+                });
+                setDraft(saved.draft);
+                setFocuses(saved.focuses);
               }}
             >
               <MessageSquare size={13} />
@@ -328,6 +460,20 @@ export default function ChatWorkspace({
                       </span>
                     </div>
                     <Md text={m.text} navigate={onNavigate} />
+                    {!!m.context?.length && (
+                      <details className="message-context">
+                        <summary>本轮关注内容 · {m.context.length} 项</summary>
+                        {m.context.map((a, i) => (
+                          <details key={i}>
+                            <summary>
+                              {a.title}
+                              {a.truncated ? " · 已截断" : ""}
+                            </summary>
+                            <pre>{a.content}</pre>
+                          </details>
+                        ))}
+                      </details>
+                    )}
                   </div>
                 </div>
               ))}
@@ -360,6 +506,77 @@ export default function ChatWorkspace({
           )}
         </div>
         <div className="full-chat-bottom">
+          <div className="focus-attachments" aria-label="会话关注内容">
+            <div className="focus-toolbar">
+              <strong>本轮关注</strong>
+              {currentFocus && (
+                <button
+                  onClick={() => {
+                    if (currentFocus.snapshotId !== currentSnapshot) {
+                      setFocusNotice(
+                        "当前页面属于另一版本；请点击新建对话后再加入内容。",
+                      );
+                      return;
+                    }
+                    if (
+                      focuses.some(
+                        (f) =>
+                          JSON.stringify(f) === JSON.stringify(currentFocus),
+                      )
+                    ) {
+                      setFocusNotice("当前内容已加入。");
+                      return;
+                    }
+                    if (focuses.length >= 6) {
+                      setFocusNotice("最多附加六项内容，请先移除一项。");
+                      return;
+                    }
+                    setFocuses((prev) => [...prev, currentFocus]);
+                  }}
+                >
+                  加入当前内容
+                </button>
+              )}
+              <button title="新建上下文会话" onClick={fresh}>
+                <Plus size={13} />
+                新对话
+              </button>
+            </div>
+            {!focuses.length && (
+              <p>未附加特定内容 · 结合当前版本的知识库回答</p>
+            )}
+            {focuses.map((f, i) => (
+              <details key={JSON.stringify(f)} className="focus-attachment">
+                <summary>
+                  <span>
+                    {attachments[i]?.title ??
+                      (f.kind === "article"
+                        ? "知识修订"
+                        : `${f.path} L${f.line}–${f.endLine}`)}
+                    {attachments[i]?.truncated ? " · 已截断" : ""}
+                  </span>
+                  <button
+                    aria-label={`移除关注内容 ${i + 1}`}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      setFocuses((prev) => prev.filter((_, n) => n !== i));
+                      setContextError("");
+                    }}
+                  >
+                    ×
+                  </button>
+                </summary>
+                <pre>{attachments[i]?.content ?? "正在读取实际上下文…"}</pre>
+              </details>
+            ))}
+            {focusNotice && <p role="status">{focusNotice}</p>}
+            {contextLoading && <p>正在核对附件…</p>}
+            {contextError && (
+              <p className="focus-error" role="alert">
+                {contextError}
+              </p>
+            )}
+          </div>
           <div className="full-chat-composer">
             <textarea
               aria-label="知识库提问"
@@ -392,7 +609,13 @@ export default function ChatWorkspace({
               ) : (
                 <button
                   title="发送知识库问题"
-                  disabled={busy || submitting || !draft.trim()}
+                  disabled={
+                    busy ||
+                    submitting ||
+                    contextLoading ||
+                    !!contextError ||
+                    !draft.trim()
+                  }
                   onClick={() => void send()}
                 >
                   <ArrowUp size={17} />

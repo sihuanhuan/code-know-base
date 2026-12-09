@@ -13,6 +13,7 @@ import "monaco-editor/editor/contrib/folding/browser/folding";
 import "monaco-editor/editor/contrib/bracketMatching/browser/bracketMatching";
 import EditorWorker from "monaco-editor/editor/editor.worker?worker";
 import { post } from "./api";
+import { readSession, writeSession } from "./reading";
 import type { CodeSymbol, Snapshot } from "../server/types";
 (self as any).MonacoEnvironment = { getWorker: () => new EditorWorker() };
 loader.config({ monaco });
@@ -47,8 +48,11 @@ export default function CodeView(props: {
   symbols: CodeSymbol[];
   selected?: string;
   jumpLine?: number;
+  jumpEndLine?: number;
   onSelect: (symbol: CodeSymbol) => void;
   onNavigate: (path: string, line?: number) => void;
+  onSelection?: (range: { line: number; endLine: number } | null) => void;
+  onAsk?: () => void;
 }) {
   const latest = useRef(props);
   latest.current = props;
@@ -57,6 +61,25 @@ export default function CodeView(props: {
       null,
     );
   const uri = `file:///cooldevice/${props.snapshot.id}/${props.path}`;
+  const appliedTarget = useRef("");
+  const targetKey = () =>
+    `${latest.current.snapshot.id}:${latest.current.path}:${latest.current.jumpLine || 0}:${latest.current.jumpEndLine || 0}`;
+  const jump = (editor: monaco.editor.IStandaloneCodeEditor) => {
+    const p = latest.current,
+      model = editor.getModel();
+    if (!p.jumpLine || !model) return;
+    const line = Math.max(1, Math.min(p.jumpLine, model.getLineCount()));
+    const endLine = Math.max(
+      line,
+      Math.min(p.jumpEndLine || line, model.getLineCount()),
+    );
+    if (endLine > line)
+      editor.setSelection(
+        new monaco.Range(line, 1, endLine, model.getLineMaxColumn(endLine)),
+      );
+    else editor.setPosition({ lineNumber: line, column: 1 });
+    editor.revealLineInCenter(line);
+  };
   const update = () => {
     const editor = editorRef.current,
       p = latest.current,
@@ -117,6 +140,37 @@ export default function CodeView(props: {
   const mount: OnMount = (editor) => {
     editorRef.current = editor;
     update();
+    const storageKey = `editor.${props.snapshot.id}.${props.path}`;
+    const saveView = () => {
+      if (editor.getModel())
+        writeSession(storageKey, {
+          view: editor.saveViewState(),
+          targetLine: latest.current.jumpLine || 0,
+          targetEndLine: latest.current.jumpEndLine || 0,
+        });
+    };
+    const scrollListener = editor.onDidScrollChange(saveView);
+    const selectionListener = editor.onDidChangeCursorSelection((e) => {
+      latest.current.onSelection?.(
+        e.selection.isEmpty()
+          ? null
+          : {
+              line: e.selection.startLineNumber,
+              endLine: e.selection.endLineNumber,
+            },
+      );
+      saveView();
+    });
+    const askAction = editor.addAction({
+      id: "cooldevice.ask-selection",
+      label: "围绕选中代码提问",
+      contextMenuGroupId: "navigation",
+      contextMenuOrder: 0,
+      keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyI],
+      run: () => {
+        latest.current.onAsk?.();
+      },
+    });
     const contentListener = editor.onDidChangeModelContent(update);
     const modelListener = editor.onDidChangeModel(update);
     const listener = editor.onDidChangeCursorPosition((e) => {
@@ -216,19 +270,31 @@ export default function CodeView(props: {
       hover.dispose();
       definition.dispose();
       opener.dispose();
+      scrollListener.dispose();
+      selectionListener.dispose();
+      askAction.dispose();
     });
-    if (latest.current.jumpLine) {
-      editor.setPosition({ lineNumber: latest.current.jumpLine, column: 1 });
-      editor.revealLineInCenter(latest.current.jumpLine);
-    }
+    const saved = readSession<{
+      view: monaco.editor.ICodeEditorViewState;
+      targetLine: number;
+      targetEndLine?: number;
+    } | null>(storageKey, null);
+    appliedTarget.current = targetKey();
+    if (
+      saved?.view &&
+      saved.targetLine === (latest.current.jumpLine || 0) &&
+      (saved.targetEndLine || 0) === (latest.current.jumpEndLine || 0)
+    )
+      editor.restoreViewState(saved.view);
+    else jump(editor);
   };
   useEffect(update, [props.symbols, props.path, props.content]);
   useEffect(() => {
-    if (props.jumpLine && editorRef.current) {
-      editorRef.current.setPosition({ lineNumber: props.jumpLine, column: 1 });
-      editorRef.current.revealLineInCenter(props.jumpLine);
+    if (editorRef.current && appliedTarget.current !== targetKey()) {
+      appliedTarget.current = targetKey();
+      jump(editorRef.current);
     }
-  }, [props.jumpLine, props.path]);
+  }, [props.jumpLine, props.jumpEndLine, props.path]);
   return (
     <Editor
       height="100%"

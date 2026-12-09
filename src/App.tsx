@@ -10,6 +10,9 @@ import {
 import Md from "./MarkdownView";
 import KnowledgeView from "./KnowledgeView";
 import ChatWorkspace from "./ChatWorkspace";
+import SearchPanel, { type SearchHit } from "./SearchPanel";
+import SourcePeek, { RelatedKnowledge, type SourceTarget } from "./SourcePeek";
+import { readSession, writeSession, useStoredState } from "./reading";
 import {
   Fan,
   GitBranch,
@@ -66,6 +69,7 @@ import type {
   Job,
   Conversation,
   Patch,
+  ChatFocus,
 } from "../server/types";
 const CodeView = lazy(() => import("./CodeView"));
 type Page =
@@ -275,6 +279,17 @@ function Tree({
 }
 
 export default function App() {
+  const [initialUrl] = useState(() => {
+    const last = readSession("lastLocation", "");
+    if (
+      location.pathname === "/" &&
+      !location.search &&
+      typeof last === "string" &&
+      /^\/(code|knowledge|chat|search|todos|activity|settings)(\?|$)/.test(last)
+    )
+      history.replaceState(null, "", last);
+    return new URL(location.href);
+  });
   const [boot, setBoot] = useState<any>(null),
     [repoId, setRepoId] = useState(""),
     [repoData, setRepoData] = useState<RepoData | null>(null),
@@ -286,13 +301,16 @@ export default function App() {
           ([, route]) => route === location.pathname,
         )?.[0] as Page) ?? "code",
     ),
-    [filePath, setFilePath] = useState("drivers/thermal/demo_cooling.c"),
+    [filePath, setFilePath] = useState(
+      initialUrl.searchParams.get("path") || "drivers/thermal/demo_cooling.c",
+    ),
     [file, setFile] = useState<{
       content: string;
       path: string;
       snapshotId: string;
     } | null>(null),
     [jumpLine, setJumpLine] = useState(0),
+    [jumpEndLine, setJumpEndLine] = useState(0),
     [selectedId, setSelectedId] = useState("");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
     () => localStorage.getItem("cooldevice.sidebarCollapsed") === "true",
@@ -309,15 +327,14 @@ export default function App() {
   const [chatInitialId, setChatInitialId] = useState(
     () => new URLSearchParams(location.search).get("conversation") ?? "",
   );
-  const [includeHistory, setIncludeHistory] = useState(false);
   const [jobs, setJobs] = useState<Job[]>([]),
     [error, setError] = useState(""),
     [auth, setAuth] = useState(false),
     [token, setToken] = useState("");
-  const [treeFilter, setTreeFilter] = useState(""),
-    [treeTab, setTreeTab] = useState("files"),
-    [inspector, setInspector] = useState(true),
-    [inspectTab, setInspectTab] = useState("analysis");
+  const [treeFilter, setTreeFilter] = useStoredState("treeFilter", ""),
+    [treeTab, setTreeTab] = useStoredState("treeTab", "files"),
+    [inspector, setInspector] = useStoredState("inspector", true),
+    [inspectTab, setInspectTab] = useStoredState("inspectTab", "analysis");
   const [modal, setModal] = useState<"repo" | "todo" | "compilation" | null>(
       null,
     ),
@@ -332,50 +349,123 @@ export default function App() {
     id: number;
     text: string;
     snapshotId: string;
+    context?: ChatFocus[];
   }>();
-  const [query, setQuery] = useState(""),
-    [searchPrefix, setSearchPrefix] = useState(""),
-    [searchKind, setSearchKind] = useState("all"),
-    [results, setResults] = useState<
-      {
-        path: string;
-        line: number;
-        text: string;
-        kind?: string;
-        articleId?: string;
-        snapshotId?: string;
-        title?: string;
-        revision?: number;
-        origin?: string;
-      }[]
-    >([]),
-    [searching, setSearching] = useState(false),
-    [searched, setSearched] = useState(false);
+  const [searchPrefix, setSearchPrefix] = useState("");
   const [semantic, setSemantic] = useState<any>(null),
     [semanticBusy, setSemanticBusy] = useState(false);
   const currentRef = useRef({ repoId, snapshotId: "", conversationId });
-  const initialLink = useRef(new URLSearchParams(location.search));
+  const initialLink = useRef(new URLSearchParams(initialUrl.search));
+  const [quickSearch, setQuickSearch] = useState(false),
+    [chatOpen, setChatOpen] = useStoredState("chatOpen", false),
+    [sourceTarget, setSourceTarget] = useState<SourceTarget | null>(null),
+    [readingFocus, setReadingFocus] = useState<ChatFocus | undefined>(),
+    [codeRange, setCodeRange] = useState<{
+      path: string;
+      snapshotId: string;
+      line: number;
+      endLine: number;
+    } | null>(null);
+  const restoringLocation = useRef<string | null>(
+    initialUrl.pathname + initialUrl.search,
+  );
+  const historyReady = useRef(false);
   const repo = repoData?.repo,
     snapshotId = pinnedSnapshot || repo?.currentSnapshot || "",
     snapshot = snapData?.snapshot;
   currentRef.current = { repoId, snapshotId, conversationId };
   useEffect(() => {
-    const params = new URLSearchParams(location.search);
-    if (snapshotId) params.set("snapshot", snapshotId);
-    if (page !== "code") {
-      params.delete("path");
-      params.delete("line");
+    const restore = () => {
+      const url = new URL(location.href),
+        params = url.searchParams;
+      restoringLocation.current = url.pathname + url.search;
+      const nextPage =
+        (Object.entries(pageRoutes).find(
+          ([, route]) => route === url.pathname,
+        )?.[0] as Page) || "code";
+      if (params.get("repo") && params.get("repo") !== repoId) {
+        initialLink.current = new URLSearchParams(url.search);
+        setRepoId(params.get("repo")!);
+      }
+      setPage(nextPage);
+      setPinnedSnapshot(params.get("snapshot") || "");
+      if (params.get("path")) setFilePath(params.get("path")!);
+      setJumpLine(Number(params.get("line")) || 0);
+      setJumpEndLine(Number(params.get("endLine")) || 0);
+      setKnowledgeArticleId(params.get("article") || "");
+      setChatInitialId(params.get("conversation") || "");
+      setSelectedTodoId(params.get("todo") || "");
+      setSourceTarget(null);
+      setQuickSearch(false);
+    };
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, [repoId]);
+  useEffect(() => {
+    if (
+      !snapshot ||
+      snapshot.id !== snapshotId ||
+      repoData?.repo.id !== repoId ||
+      initialLink.current.has("snapshot")
+    )
+      return;
+    const pending = restoringLocation.current;
+    if (pending) {
+      const url = new URL(pending, location.origin),
+        params = url.searchParams;
+      if (url.pathname !== "/" && pageRoutes[page] !== url.pathname) return;
+      if (params.get("snapshot") && params.get("snapshot") !== snapshotId)
+        return;
+      if (
+        page === "code" &&
+        params.get("path") &&
+        params.get("path") !== filePath
+      )
+        return;
+      if (
+        page === "overview" &&
+        params.get("article") &&
+        params.get("article") !== knowledgeArticleId
+      )
+        return;
+      if (
+        page === "chat" &&
+        params.get("conversation") &&
+        params.get("conversation") !== chatInitialId
+      )
+        return;
+      restoringLocation.current = null;
+    }
+    const params = new URLSearchParams({ repo: repoId, snapshot: snapshotId });
+    if (page === "code") {
+      params.set("path", filePath);
+      if (jumpLine) params.set("line", String(jumpLine));
+      if (jumpEndLine > jumpLine) params.set("endLine", String(jumpEndLine));
     }
     if (page === "overview" && knowledgeArticleId)
       params.set("article", knowledgeArticleId);
-    else params.delete("article");
-    if (page !== "chat") params.delete("conversation");
-    history.replaceState(
-      null,
-      "",
-      pageRoutes[page] + (params.size ? "?" + params : ""),
-    );
-  }, [page, snapshotId, knowledgeArticleId]);
+    if (page === "chat" && chatInitialId)
+      params.set("conversation", chatInitialId);
+    if (page === "todos" && selectedTodoId) params.set("todo", selectedTodoId);
+    const target = pageRoutes[page] + "?" + params;
+    if (target !== location.pathname + location.search) {
+      if (historyReady.current && !pending) history.pushState(null, "", target);
+      else history.replaceState(null, "", target);
+    }
+    historyReady.current = true;
+    writeSession("lastLocation", target);
+  }, [
+    page,
+    snapshotId,
+    snapshot?.id,
+    repoId,
+    filePath,
+    jumpLine,
+    jumpEndLine,
+    knowledgeArticleId,
+    chatInitialId,
+    selectedTodoId,
+  ]);
   const selected =
     snapData?.symbols.find((s) => s.id === selectedId) ??
     snapData?.symbols.find(
@@ -420,7 +510,16 @@ export default function App() {
           .snapshot.repoId;
       } catch {}
     }
-    setRepoId((prev) => prev || initialRepoId || data.repos[0]?.id || "");
+    setRepoId(
+      (prev) =>
+        prev ||
+        initialRepoId ||
+        (data.repos.some((r: Repo) => r.id === initialLink.current.get("repo"))
+          ? initialLink.current.get("repo")
+          : "") ||
+        data.repos[0]?.id ||
+        "",
+    );
   }, []);
   const reloadRepo = useCallback(async () => {
     const key = currentRef.current.repoId;
@@ -449,6 +548,8 @@ export default function App() {
       setPinnedSnapshot("");
       setConversationId("");
       setSelectedTodoId("");
+      setReadingFocus(undefined);
+      setCodeRange(null);
       void reloadRepo().catch(notify);
     }
   }, [repoId, reloadRepo]);
@@ -460,7 +561,10 @@ export default function App() {
       setPinnedSnapshot(initialLink.current.get("snapshot")!);
       const path = initialLink.current.get("path");
       if (path) setFilePath(path);
-      setJumpLine(Number(initialLink.current.get("line")) || 1);
+      setJumpLine(Number(initialLink.current.get("line")) || 0);
+      setJumpEndLine(Number(initialLink.current.get("endLine")) || 0);
+      if (initialLink.current.get("todo"))
+        setSelectedTodoId(initialLink.current.get("todo")!);
       initialLink.current = new URLSearchParams();
     }
   }, [repoData?.repo.id]);
@@ -546,8 +650,7 @@ export default function App() {
     const key = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key === "k") {
         event.preventDefault();
-        setPage("search");
-        setTimeout(() => document.getElementById("global-search")?.focus(), 50);
+        setQuickSearch((v) => !v);
       }
     };
     document.addEventListener("keydown", key);
@@ -559,18 +662,58 @@ export default function App() {
       return () => clearTimeout(timer);
     }
   }, [error]);
-  const navigate = (path: string, line = 1, version?: string) => {
+  const navigate = (path: string, line = 1, version?: string, endLine = 0) => {
     if (version) setPinnedSnapshot(version);
     setFilePath(path);
     setJumpLine(line);
+    setJumpEndLine(endLine);
     setSelectedId("");
     setPage("code");
-    const params = new URLSearchParams({
-      snapshot: version || snapshotId,
-      path,
-      line: String(line),
+    setCodeRange(null);
+  };
+  const openArticle = (id: string, version: string) => {
+    setKnowledgeArticleId(id);
+    setPinnedSnapshot(version);
+    setPage("overview");
+    setSourceTarget(null);
+  };
+  const previewSource = (
+    path: string,
+    line = 1,
+    version = snapshotId,
+    endLine?: number,
+  ) => setSourceTarget({ path, line, endLine, snapshotId: version });
+  const focus: ChatFocus | undefined =
+    page === "code" && snapshot
+      ? {
+          kind: "code",
+          snapshotId,
+          path: filePath,
+          line:
+            codeRange?.path === filePath && codeRange.snapshotId === snapshotId
+              ? codeRange.line
+              : selected?.line || 1,
+          endLine:
+            codeRange?.path === filePath && codeRange.snapshotId === snapshotId
+              ? codeRange.endLine
+              : Math.min(selected?.endLine || 1, (selected?.line || 1) + 399),
+        }
+      : page === "overview"
+        ? readingFocus
+        : undefined;
+  const askAbout = (context = focus, text = "") => {
+    setChatOpen(true);
+    setChatStarter({
+      id: Date.now(),
+      text,
+      snapshotId: context?.snapshotId || snapshotId,
+      context: context ? [context] : [],
     });
-    history.replaceState(null, "", "/code?" + params);
+  };
+  const openSearchHit = (hit: SearchHit) => {
+    if (hit.kind === "knowledge" && hit.articleId)
+      openArticle(hit.articleId, hit.snapshotId);
+    else navigate(hit.path, hit.line, hit.snapshotId, hit.endLine);
   };
   const startJob = async (path: string, body = {}) => {
     const job = await post<Job>(path, body);
@@ -597,20 +740,6 @@ export default function App() {
     setConversation(data.conversation);
     setDraft("");
     setJobs((prev) => [data.job, ...prev]);
-  };
-  const search = async () => {
-    if (!query.trim() || !snapshotId) return;
-    setSearching(true);
-    try {
-      setResults(
-        await api(
-          `/snapshots/${snapshotId}/search?q=${encodeURIComponent(query)}&path=${encodeURIComponent(searchPrefix)}&kind=${searchKind}&history=${includeHistory ? "1" : "0"}`,
-        ),
-      );
-      setSearched(true);
-    } finally {
-      setSearching(false);
-    }
   };
   const chatBox = (large = false) => (
     <div className={`chat-area ${large ? "large" : ""}`}>
@@ -752,6 +881,31 @@ export default function App() {
           </h1>
           {repo?.demo && <Pill tone="subtle">教学示例</Pill>}
         </div>
+        <button
+          className="topbar-search"
+          aria-label="打开全局搜索"
+          onClick={() => setQuickSearch(true)}
+        >
+          <Search size={15} />
+          <span>搜索知识与代码</span>
+          <kbd>⌘ K</kbd>
+        </button>
+        <button
+          className={`topbar-chat ${chatOpen || page === "chat" ? "active" : ""}`}
+          aria-label="打开全局会话"
+          onClick={() => {
+            if (page === "chat")
+              document
+                .querySelector<HTMLTextAreaElement>(
+                  ".global-chat-host textarea",
+                )
+                ?.focus();
+            else setChatOpen((v) => !v);
+          }}
+        >
+          <MessageSquare size={16} />
+          <span>提问</span>
+        </button>
         <div className="heading-actions">
           {repo && (
             <>
@@ -1096,8 +1250,17 @@ export default function App() {
                             symbols={snapData?.symbols ?? []}
                             selected={selected?.id}
                             jumpLine={jumpLine}
+                            jumpEndLine={jumpEndLine}
                             onSelect={(s) => setSelectedId(s.id)}
                             onNavigate={navigate}
+                            onSelection={(range) =>
+                              setCodeRange(
+                                range
+                                  ? { ...range, path: filePath, snapshotId }
+                                  : null,
+                              )
+                            }
+                            onAsk={() => askAbout()}
                           />
                         </Suspense>
                       ) : (
@@ -1423,29 +1586,20 @@ export default function App() {
                           />
                         )}
                       </div>
-                      <div className="inspector-chat-heading">
-                        <Sparkles size={13} />
-                        围绕当前代码提问
-                        <button
-                          title="打开完整问答"
-                          onClick={() => {
-                            setChatStarter(undefined);
-                            setPage("chat");
-                          }}
-                        >
-                          <ArrowUpRight size={14} />
-                        </button>
-                        <button
-                          title="新建对话"
-                          onClick={() => {
-                            setConversationId("");
-                            setConversation(null);
-                          }}
-                        >
-                          <Plus size={14} />
-                        </button>
-                      </div>
-                      {chatBox()}
+                      <RelatedKnowledge
+                        snapshotId={snapshotId}
+                        path={filePath}
+                        line={selected?.line}
+                        endLine={selected?.endLine}
+                        onOpen={openArticle}
+                      />
+                      <button
+                        className="inspector-ask"
+                        onClick={() => askAbout()}
+                      >
+                        <MessageSquare size={14} />
+                        围绕当前代码提问 <ArrowUpRight size={13} />
+                      </button>
                     </aside>
                   )}
                 </div>
@@ -1464,7 +1618,7 @@ export default function App() {
 
             {page === "overview" && (
               <KnowledgeView
-                key={repo.id}
+                key={`${repo.id}:${snapshot.id}`}
                 repo={repo}
                 snapshot={snapshot}
                 symbols={snapData?.symbols ?? []}
@@ -1477,7 +1631,11 @@ export default function App() {
                   ])
                 }
                 notify={notify}
-                onNavigate={navigate}
+                onNavigate={previewSource}
+                onReading={(id, focus) => {
+                  setKnowledgeArticleId(id);
+                  setReadingFocus(focus);
+                }}
                 initialArticleId={knowledgeArticleId}
                 onConversation={(id, version) => {
                   setChatInitialId(id);
@@ -1485,158 +1643,25 @@ export default function App() {
                   setChatStarter(undefined);
                   setPage("chat");
                 }}
-                onAsk={(text, version) => {
-                  setPinnedSnapshot(version);
-                  setChatStarter({ id: Date.now(), text, snapshotId: version });
-                  setPage("chat");
+                onAsk={(text, version, context) => {
+                  setChatStarter({
+                    id: Date.now(),
+                    text,
+                    snapshotId: version,
+                    context,
+                  });
+                  setChatOpen(true);
                 }}
               />
             )}
-            {page === "chat" && (
-              <ChatWorkspace
-                key={repo.id}
-                repo={repo}
-                snapshot={snapshot}
-                snapshots={repoData?.snapshots ?? []}
-                conversations={repoData?.conversations ?? []}
-                jobs={jobs}
-                busy={busy}
-                starter={chatStarter}
-                initialConversationId={chatInitialId}
-                onOpenArticle={(id, version) => {
-                  setKnowledgeArticleId(id);
-                  setPinnedSnapshot(version);
-                  setPage("overview");
-                }}
-                onJob={(job) =>
-                  setJobs((prev) => [
-                    job,
-                    ...prev.filter((j) => j.id !== job.id),
-                  ])
-                }
-                notify={notify}
-                onNavigate={navigate}
-                onKnowledge={() => setPage("overview")}
-                onConsumeStarter={() => setChatStarter(undefined)}
-              />
-            )}
-
             {page === "search" && (
-              <div className="scroll-page">
-                <div className="search-card">
-                  <div className="big-search">
-                    <Search size={20} />
-                    <input
-                      id="global-search"
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") void run(search);
-                      }}
-                      placeholder="搜索知识文章、笔记、函数或文件路径…"
-                    />
-                    <Button
-                      primary
-                      disabled={searching || !query.trim()}
-                      onClick={() => void run(search)}
-                    >
-                      {searching ? (
-                        <LoaderCircle size={14} className="spin" />
-                      ) : (
-                        "搜索"
-                      )}
-                    </Button>
-                  </div>
-                  <div className="search-filters">
-                    <label className="history-search-toggle">
-                      <input
-                        type="checkbox"
-                        checked={includeHistory}
-                        onChange={(e) => {
-                          setIncludeHistory(e.target.checked);
-                          setSearched(false);
-                        }}
-                      />
-                      包含历史知识
-                    </label>
-                    <Filter size={13} />
-                    <select
-                      aria-label="搜索内容类型"
-                      value={searchKind}
-                      onChange={(e) => {
-                        setSearchKind(e.target.value);
-                        setSearched(false);
-                      }}
-                    >
-                      <option value="all">全部内容</option>
-                      <option value="knowledge">知识文章与笔记</option>
-                      <option value="code">代码内容</option>
-                      <option value="files">文件路径</option>
-                    </select>
-                    <div>
-                      <FolderSearch size={13} />
-                      <input
-                        disabled={searchKind === "knowledge"}
-                        value={searchPrefix}
-                        onChange={(e) => setSearchPrefix(e.target.value)}
-                        placeholder="限制路径，例如 drivers/thermal"
-                      />
-                    </div>
-                    <span>文章检索标题与正文 · 目录限制作用于代码和路径</span>
-                  </div>
-                </div>
-                {searched ? (
-                  <div className="search-results">
-                    <div className="results-label">
-                      {results.length} 条结果
-                      {results.length >= 60 && "（结果已限制，请缩小范围）"}
-                      <span>{snapshot.commit.slice(0, 10)}</span>
-                    </div>
-                    {results.map((r, i) => (
-                      <button
-                        className="search-result"
-                        key={i}
-                        onClick={() => {
-                          if (r.kind === "knowledge" && r.articleId) {
-                            setKnowledgeArticleId(r.articleId);
-                            setPinnedSnapshot(r.snapshotId ?? snapshotId);
-                            setPage("overview");
-                          } else navigate(r.path, r.line);
-                        }}
-                      >
-                        <div>
-                          {r.kind === "knowledge" ? (
-                            <BookOpen size={14} />
-                          ) : (
-                            <FileCode2 size={14} />
-                          )}
-                          <strong>{r.title ?? r.path}</strong>
-                          <span>
-                            {r.kind === "knowledge"
-                              ? `${r.origin === "user" ? "个人笔记" : "知识文章"} · v${r.revision}${r.snapshotId !== snapshotId ? " · 历史快照" : ""}`
-                              : r.kind === "files"
-                                ? "文件路径"
-                                : `L${r.line}`}
-                          </span>
-                          <ArrowUpRight size={13} />
-                        </div>
-                        {r.text && <pre>{r.text}</pre>}
-                      </button>
-                    ))}
-                    {!results.length && (
-                      <Empty
-                        title="没有找到结果"
-                        text="检查检索类型和目录限制，也可勾选历史知识。"
-                      />
-                    )}
-                  </div>
-                ) : (
-                  <Empty
-                    title="搜索代码，也搜索积累下来的知识"
-                    text="统一检索知识文章、个人笔记、代码内容与文件路径，点击结果打开对应正文或源码。"
-                  />
-                )}
-              </div>
+              <SearchPanel
+                key={`search.${snapshotId}`}
+                snapshotId={snapshotId}
+                commit={snapshot.commit}
+                initialPrefix={searchPrefix}
+                onOpen={openSearchHit}
+              />
             )}
 
             {page === "todos" && (
@@ -2150,7 +2175,105 @@ export default function App() {
             )}
           </>
         )}
+        {repo && snapshot && (
+          <section
+            className={`global-chat-host ${page === "chat" ? "chat-full" : "chat-dock"}`}
+            hidden={page !== "chat" && !chatOpen}
+            aria-label={page === "chat" ? "知识问答" : "上下文会话"}
+          >
+            {page !== "chat" && (
+              <header className="chat-dock-heading">
+                <strong>
+                  <Sparkles size={15} />
+                  上下文会话
+                </strong>
+                <span>阅读不中断</span>
+                <button
+                  title="展开完整会话"
+                  onClick={() => {
+                    setPage("chat");
+                  }}
+                >
+                  <ArrowUpRight size={16} />
+                </button>
+                <button
+                  aria-label="关闭全局会话"
+                  onClick={() => setChatOpen(false)}
+                >
+                  <X size={17} />
+                </button>
+              </header>
+            )}
+            <ChatWorkspace
+              key={repo.id}
+              repo={repo}
+              snapshot={snapshot}
+              snapshots={repoData?.snapshots ?? []}
+              conversations={repoData?.conversations ?? []}
+              jobs={jobs}
+              busy={busy}
+              starter={chatStarter}
+              currentFocus={focus}
+              visible={page === "chat" || chatOpen}
+              initialConversationId={chatInitialId}
+              onConsumeStarter={() => setChatStarter(undefined)}
+              onActive={(id) => setChatInitialId(id)}
+              onJob={(job) =>
+                setJobs((prev) => [job, ...prev.filter((j) => j.id !== job.id)])
+              }
+              notify={notify}
+              onNavigate={previewSource}
+              onKnowledge={() => setPage("overview")}
+              onOpenArticle={openArticle}
+            />
+          </section>
+        )}
       </main>
+      {quickSearch && snapshot && (
+        <div
+          className="command-overlay"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setQuickSearch(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="全局搜索"
+            className="command-dialog"
+          >
+            <SearchPanel
+              key={`quick.${snapshotId}`}
+              snapshotId={snapshotId}
+              commit={snapshot.commit}
+              quick
+              onOpen={openSearchHit}
+              onClose={() => setQuickSearch(false)}
+              onFull={() => {
+                setQuickSearch(false);
+                setPage("search");
+              }}
+            />
+          </div>
+        </div>
+      )}
+      {sourceTarget && (
+        <SourcePeek
+          target={sourceTarget}
+          onClose={() => setSourceTarget(null)}
+          onArticle={openArticle}
+          onOpen={() => {
+            navigate(
+              sourceTarget.path,
+              sourceTarget.line,
+              sourceTarget.snapshotId,
+              sourceTarget.endLine,
+            );
+            setSourceTarget(null);
+          }}
+        />
+      )}
+
       {jobs.some((j) => j.status === "running") && page !== "activity" && (
         <button className="running-toast" onClick={() => setPage("activity")}>
           <LoaderCircle size={14} className="spin" />

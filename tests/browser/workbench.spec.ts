@@ -15,8 +15,7 @@ test("source browser, folder search, TODO editing and settings are usable", asyn
   await expect(page.locator(".ai-inline-hint").first()).toBeVisible();
   await page.screenshot({ path: "test-results/workbench.png", fullPage: true });
   await page
-    .getByRole("button", { name: "搜索", exact: false })
-    .filter({ has: page.locator("kbd") })
+    .getByRole("button", { name: "搜索知识与代码", exact: true })
     .click();
   await page.locator("#global-search").fill("cooling_state_to_pwm");
   await page.getByRole("button", { name: "搜索", exact: true }).click();
@@ -163,7 +162,7 @@ test("knowledge articles, personal note revisions and independent chat are visib
     "风扇验证知识",
   );
   await expect(page.locator(".knowledge-article .markdown")).toContainText(
-    "PWM 实测曲线",
+    "实际温升",
   );
   await page.getByRole("textbox", { name: "搜索已沉淀知识" }).fill("实测曲线");
   await expect(page.locator(".knowledge-list-item")).toHaveCount(1);
@@ -378,4 +377,377 @@ test("conversation merge review saves a new revision and links back to its origi
     await request.get("/api/conversations/" + conversation.id)
   ).json();
   expect(source.messages).toEqual(conversation.messages);
+});
+
+test("topbar search groups results and closes back to the exact reading location", async ({
+  page,
+  request,
+}) => {
+  const boot = await (await request.get("/api/bootstrap")).json();
+  const snapshot = boot.repos[0].currentSnapshot;
+  await page.goto(
+    `/code?snapshot=${snapshot}&path=drivers%2Fthermal%2Fdemo_cooling.c&line=16`,
+  );
+  await expect(page.locator(".view-lines")).toBeVisible();
+  const url = page.url();
+  await page.keyboard.press("Control+k");
+  const dialog = page.getByRole("dialog", { name: "全局搜索", exact: true });
+  await expect(dialog).toBeVisible();
+  await dialog
+    .getByRole("textbox", { name: "全局搜索" })
+    .fill("cooling_state_to_pwm");
+  await expect(
+    dialog
+      .getByRole("region", { name: "函数与符号" })
+      .locator(".search-result"),
+  ).toHaveCount(1);
+  await expect(
+    dialog
+      .getByRole("region", { name: "代码内容" })
+      .locator(".search-result")
+      .first(),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).not.toBeVisible();
+  expect(page.url()).toBe(url);
+  await page.getByRole("button", { name: "打开全局搜索", exact: true }).click();
+  await expect(dialog.getByRole("textbox", { name: "全局搜索" })).toHaveValue(
+    "cooling_state_to_pwm",
+  );
+  await dialog
+    .getByRole("region", { name: "函数与符号" })
+    .locator(".search-result")
+    .click();
+  await expect(dialog).not.toBeVisible();
+  await expect(page.locator(".inspector .symbol-name")).toHaveText(
+    "cooling_state_to_pwm",
+  );
+  await page.setViewportSize({ width: 1100, height: 800 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await page.screenshot({
+    path: "test-results/global-search-workspace.png",
+    fullPage: true,
+  });
+});
+
+test("article code previews, backlinks and browser history retain the exact revision and scroll", async ({
+  page,
+  request,
+}) => {
+  const boot = await (await request.get("/api/bootstrap")).json();
+  const snapshotId = boot.repos[0].currentSnapshot;
+  const path = "drivers/thermal/demo_cooling.c";
+  const sourceLink = `/code?${new URLSearchParams({ snapshot: snapshotId, path, line: "2", endLine: "4" })}`;
+  const content = Array.from(
+    { length: 65 },
+    (_, i) =>
+      `## 阅读段落 ${i + 1}\n\n这是固定修订的阅读内容，用于核对状态变化与错误处理。${i === 12 ? `\n\n[核对实现](${sourceLink})` : ""}`,
+  ).join("\n\n");
+  const first = await (
+    await request.post("/api/knowledge", {
+      data: {
+        snapshotId,
+        title: "双向导航阅读验收",
+        summary: "历史修订与位置",
+        content,
+      },
+    })
+  ).json();
+  await request.post("/api/knowledge", {
+    data: {
+      articleId: first.id,
+      snapshotId,
+      title: first.title,
+      summary: "更新后",
+      content: "这是新修订，不应代替用户打开的旧文章。",
+    },
+  });
+  await page.goto(`/knowledge?snapshot=${snapshotId}&article=${first.id}`);
+  await expect(page.locator(".knowledge-article .markdown")).toContainText(
+    "阅读段落 65",
+  );
+  await expect(
+    page.getByRole("combobox", { name: "知识修订版本" }),
+  ).toHaveValue(first.id);
+  const link = page.getByRole("link", { name: "核对实现", exact: true });
+  await link.scrollIntoViewIfNeeded();
+  const scrollTop = await page
+    .locator(".article-scroll")
+    .evaluate((el) => el.scrollTop);
+  await link.click();
+  const peek = page.getByRole("dialog", { name: "源码预览", exact: true });
+  await expect(peek).toBeVisible();
+  await expect(peek.locator(".source-peek-content .highlight")).toHaveCount(3);
+  await expect(peek.locator(".related-knowledge")).toContainText(first.title);
+  expect(
+    await page.locator(".article-scroll").evaluate((el) => el.scrollTop),
+  ).toBeCloseTo(scrollTop, 0);
+  await peek.getByRole("button", { name: "关闭源码预览" }).click();
+  await expect(peek).not.toBeVisible();
+  await link.click();
+  await peek.getByRole("button", { name: "打开完整代码" }).click();
+  await expect(page.locator(".file-tab")).toContainText("demo_cooling.c");
+  await page.goBack();
+  await expect(page.locator(".knowledge-article .markdown")).toContainText(
+    "阅读段落 65",
+  );
+  await expect(
+    page.getByRole("combobox", { name: "知识修订版本" }),
+  ).toHaveValue(first.id);
+  await expect
+    .poll(() => page.locator(".article-scroll").evaluate((el) => el.scrollTop))
+    .toBeCloseTo(scrollTop, 0);
+  await page.reload();
+  await expect(
+    page.getByRole("combobox", { name: "知识修订版本" }),
+  ).toHaveValue(first.id);
+  await expect
+    .poll(() => page.locator(".article-scroll").evaluate((el) => el.scrollTop))
+    .toBeCloseTo(scrollTop, 0);
+  // A link in the latest revision is discoverable from the code side too.
+  const latest = await (
+    await request.post("/api/knowledge", {
+      data: {
+        articleId: first.id,
+        snapshotId,
+        title: first.title,
+        summary: "引用可回溯",
+        content: `[实现依据](${sourceLink})`,
+      },
+    })
+  ).json();
+  await page.getByRole("button", { name: "代码浏览", exact: true }).click();
+  await page.getByRole("button", { name: "查看整个文件", exact: true }).click();
+  await expect(page.locator(".inspector .related-knowledge")).toContainText(
+    latest.title,
+  );
+  await page
+    .locator(".inspector .related-knowledge > button")
+    .filter({ hasText: latest.title })
+    .click();
+  await expect(
+    page.getByRole("combobox", { name: "知识修订版本" }),
+  ).toHaveValue(latest.id);
+});
+
+test("contextual chat preserves selected code, article revision and drafts across dock, pages and reload", async ({
+  page,
+  request,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const boot = await (await request.get("/api/bootstrap")).json();
+  const snapshotId = boot.repos[0].currentSnapshot;
+  const first = await (
+    await request.post("/api/knowledge", {
+      data: {
+        snapshotId,
+        title: "会话主要关注验收",
+        summary: "原始版本",
+        content: "请重点核对本修订中的冷却状态上限约束。",
+      },
+    })
+  ).json();
+  await request.post("/api/knowledge", {
+    data: {
+      articleId: first.id,
+      snapshotId,
+      title: first.title,
+      summary: "新版本",
+      content: "新正文不能覆盖此次会话关注的历史正文。",
+    },
+  });
+  await page.goto(`/knowledge?snapshot=${snapshotId}&article=${first.id}`);
+  await expect(
+    page.getByRole("combobox", { name: "知识修订版本" }),
+  ).toHaveValue(first.id);
+  await page
+    .getByRole("button", { name: "围绕这篇知识提问", exact: true })
+    .click();
+  const dock = page.getByRole("region", { name: "上下文会话", exact: true });
+  await expect(dock).toBeVisible();
+  await expect(dock.locator(".focus-attachment")).toContainText("v1");
+  await dock.locator(".focus-attachment > summary").click();
+  await expect(dock.locator(".focus-attachment pre")).toHaveText(first.content);
+  await dock
+    .getByRole("textbox", { name: "知识库提问" })
+    .fill("这个约束有什么例外？保留这条未发送草稿。");
+  await page.getByRole("button", { name: "代码浏览", exact: true }).click();
+  await expect(dock.locator(".focus-attachment")).toContainText(first.title);
+  await page.reload();
+  await expect(dock.getByRole("textbox", { name: "知识库提问" })).toHaveValue(
+    "这个约束有什么例外？保留这条未发送草稿。",
+  );
+  await expect(dock.locator(".focus-attachment")).toContainText("v1");
+  await dock.getByRole("button", { name: "展开完整会话" }).click();
+  await expect(page.locator(".topbar-title")).toHaveText("知识问答");
+  await expect(page.getByRole("textbox", { name: "知识库提问" })).toHaveValue(
+    "这个约束有什么例外？保留这条未发送草稿。",
+  );
+  await page.getByRole("button", { name: "代码浏览", exact: true }).click();
+  await page.getByRole("button", { name: "关闭全局会话" }).click();
+  await expect(page.locator(".view-lines")).toBeVisible();
+  await page.evaluate(async () => {
+    const resource = performance
+      .getEntriesByType("resource")
+      .find((r) => r.name.includes("monaco-editor_editor_editor__api"))!;
+    const { editor } = await import(resource.name);
+    const instance = editor.getEditors()[0];
+    instance.setSelection({
+      startLineNumber: 9,
+      startColumn: 1,
+      endLineNumber: 12,
+      endColumn: 20,
+    });
+    instance.revealLineInCenter(9);
+    instance.focus();
+  });
+  await page.keyboard.press(
+    process.platform === "darwin" ? "Meta+i" : "Control+i",
+  );
+  await expect(dock).toBeVisible();
+  await expect(dock.locator(".focus-attachment")).toContainText("L9–12");
+  await dock.locator(".focus-attachment > summary").click();
+  await expect(dock.locator(".focus-attachment pre")).toContainText("9:");
+  await expect(dock.locator(".focus-attachment pre")).not.toContainText("13:");
+  await dock
+    .getByRole("textbox", { name: "知识库提问" })
+    .fill("解释选中的四行代码");
+  await page.screenshot({
+    path: "test-results/contextual-chat-dock.png",
+    fullPage: true,
+  });
+  await page.reload();
+  await expect(dock.getByRole("textbox", { name: "知识库提问" })).toHaveValue(
+    "解释选中的四行代码",
+  );
+  await expect(dock.locator(".focus-attachment")).toContainText("L9–12");
+  await dock.getByRole("button", { name: "移除关注内容 1" }).click();
+  await dock.getByRole("textbox", { name: "知识库提问" }).fill("");
+  await page.reload();
+  await expect(dock).toBeVisible();
+  await expect(dock.locator(".focus-attachment")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("code reading state and classified search resume while explicit links override prior locations", async ({
+  page,
+  request,
+}) => {
+  const boot = await (await request.get("/api/bootstrap")).json();
+  const snapshotId = boot.repos[0].currentSnapshot;
+  const path = "drivers/thermal/demo_cooling.c";
+  await page.goto(
+    `/code?snapshot=${snapshotId}&path=${encodeURIComponent(path)}&line=2&endLine=4`,
+  );
+  await expect(page.locator(".view-lines")).toBeVisible();
+  const editorState = () =>
+    page.evaluate(async () => {
+      const resource = performance
+        .getEntriesByType("resource")
+        .find((r) => r.name.includes("monaco-editor_editor_editor__api"))!;
+      const { editor } = await import(resource.name);
+      const instance = editor.getEditors()[0];
+      return {
+        top: instance.getScrollTop(),
+        selection: instance.getSelection(),
+      };
+    });
+  await expect
+    .poll(async () => (await editorState()).selection?.endLineNumber)
+    .toBe(4);
+  await page.evaluate(async () => {
+    const resource = performance
+      .getEntriesByType("resource")
+      .find((r) => r.name.includes("monaco-editor_editor_editor__api"))!;
+    const { editor } = await import(resource.name);
+    const instance = editor.getEditors()[0];
+    instance.setSelection({
+      startLineNumber: 45,
+      startColumn: 1,
+      endLineNumber: 47,
+      endColumn: 4,
+    });
+    instance.setScrollTop(700, 1);
+  });
+  await expect.poll(async () => (await editorState()).top).toBeGreaterThan(300);
+  const position = await editorState();
+  await page
+    .getByRole("button", { name: "搜索知识与代码", exact: true })
+    .click();
+  await page.locator("#global-search").fill("cooling");
+  await expect(page.locator(".search-result").first()).toBeVisible();
+  await page
+    .getByRole("region", { name: "代码内容", exact: true })
+    .getByRole("button", { name: "显示更多", exact: true })
+    .click();
+  await expect(
+    page.getByRole("combobox", { name: "搜索内容类型" }),
+  ).toHaveValue("code");
+  await expect(page.locator(".search-group")).toHaveCount(1);
+  await expect
+    .poll(() => page.locator(".search-result").count())
+    .toBeGreaterThan(12);
+  const results = page.locator(".classified-results");
+  await results.evaluate((el) => {
+    el.scrollTop = 430;
+  });
+  const searchTop = await results.evaluate((el) => el.scrollTop);
+  expect(searchTop).toBeGreaterThan(100);
+  await page.getByRole("button", { name: "代码浏览", exact: true }).click();
+  await expect(page.locator(".view-lines")).toBeVisible();
+  await expect
+    .poll(async () => (await editorState()).top)
+    .toBeCloseTo(position.top, 0);
+  await expect
+    .poll(async () => (await editorState()).selection?.startLineNumber)
+    .toBe(45);
+  await page.reload();
+  await expect(page.locator(".view-lines")).toBeVisible();
+  await expect
+    .poll(async () => (await editorState()).top)
+    .toBeCloseTo(position.top, 0);
+  await expect
+    .poll(async () => (await editorState()).selection?.endLineNumber)
+    .toBe(47);
+  await page
+    .getByRole("button", { name: "搜索知识与代码", exact: true })
+    .click();
+  await expect(page.locator("#global-search")).toHaveValue("cooling");
+  await expect(page.locator(".search-result").first()).toBeVisible();
+  await expect
+    .poll(() => results.evaluate((el) => el.scrollTop))
+    .toBeCloseTo(searchTop, 0);
+  await page.reload();
+  await expect(page.locator(".search-result").first()).toBeVisible();
+  await expect
+    .poll(() => page.locator(".search-result").count())
+    .toBeGreaterThan(12);
+  await expect
+    .poll(() => results.evaluate((el) => el.scrollTop))
+    .toBeCloseTo(searchTop, 0);
+  // A new permalink must locate its own range instead of restoring the old reading position.
+  await page.goto(
+    `/code?snapshot=${snapshotId}&path=${encodeURIComponent(path)}&line=9&endLine=12`,
+  );
+  await expect(page.locator(".view-lines")).toBeVisible();
+  await expect
+    .poll(async () => (await editorState()).selection?.startLineNumber)
+    .toBe(9);
+  await expect
+    .poll(async () => (await editorState()).selection?.endLineNumber)
+    .toBe(12);
+  await page.setViewportSize({ width: 850, height: 900 });
+  await page.getByRole("button", { name: "折叠侧栏", exact: true }).click();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(850);
+  await page.screenshot({
+    path: "test-results/compact-850-workspace.png",
+    fullPage: true,
+  });
 });
