@@ -15,6 +15,7 @@ import {
   Archive,
 } from "lucide-react";
 import ArchiveDialog from "./ArchiveDialog";
+import ContextTraceView from "./ContextTraceView";
 import { api, post } from "./api";
 import Md from "./MarkdownView";
 import { readSession, writeSession } from "./reading";
@@ -26,6 +27,7 @@ import type {
   KnowledgeArticle,
   ChatFocus,
   ChatAttachment,
+  ContextTrace,
 } from "../server/types";
 type Props = {
   repo: Repo;
@@ -113,6 +115,36 @@ export default function ChatWorkspace({
     [contextError, setContextError] = useState(""),
     [contextLoading, setContextLoading] = useState(false),
     [focusNotice, setFocusNotice] = useState("");
+  const [previewTrace, setPreviewTrace] = useState<ContextTrace | null>(null),
+    [previewBusy, setPreviewBusy] = useState(false);
+  const previewKey = JSON.stringify({
+    draft,
+    focuses,
+    snapshot: active?.snapshotId ?? newSnapshot,
+  });
+  const latestPreviewKey = useRef(previewKey);
+  latestPreviewKey.current = previewKey;
+  useEffect(() => {
+    setPreviewTrace(null);
+  }, [previewKey]);
+  const previewContext = async () => {
+    const key = previewKey;
+    setPreviewBusy(true);
+    try {
+      const trace = await post<ContextTrace>("/chat/preview", {
+        repoId: repo.id,
+        snapshotId: currentSnapshot,
+        text: draft,
+        context: focuses,
+        todoId: active?.todoId ?? undefined,
+      });
+      if (latestPreviewKey.current === key) setPreviewTrace(trace);
+    } catch (e) {
+      if (latestPreviewKey.current === key) setFocusNotice(String(e));
+    } finally {
+      setPreviewBusy(false);
+    }
+  };
   const draftRef = useRef({ draft, focuses, snapshotId: newSnapshot });
   draftRef.current = {
     draft,
@@ -460,6 +492,13 @@ export default function ChatWorkspace({
                       </span>
                     </div>
                     <Md text={m.text} navigate={onNavigate} />
+                    {m.trace && (
+                      <ContextTraceView
+                        trace={m.trace}
+                        onCode={onNavigate}
+                        onArticle={onOpenArticle}
+                      />
+                    )}
                     {!!m.context?.length && (
                       <details className="message-context">
                         <summary>本轮关注内容 · {m.context.length} 项</summary>
@@ -509,6 +548,17 @@ export default function ChatWorkspace({
           <div className="focus-attachments" aria-label="会话关注内容">
             <div className="focus-toolbar">
               <strong>本轮关注</strong>
+              <button
+                disabled={
+                  previewBusy ||
+                  !draft.trim() ||
+                  contextLoading ||
+                  !!contextError
+                }
+                onClick={() => void previewContext()}
+              >
+                {previewBusy ? "准备材料…" : "材料与预算"}
+              </button>
               {currentFocus && (
                 <button
                   onClick={() => {
@@ -577,6 +627,14 @@ export default function ChatWorkspace({
               </p>
             )}
           </div>
+          {previewTrace && (
+            <ContextTraceView
+              trace={previewTrace}
+              onCode={onNavigate}
+              onArticle={onOpenArticle}
+              preview
+            />
+          )}
           <div className="full-chat-composer">
             <textarea
               aria-label="知识库提问"

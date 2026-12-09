@@ -6,6 +6,7 @@ import type {
   ChatAttachment,
   Snapshot,
   KnowledgeArticle,
+  KnowledgeReview,
 } from "./types.ts";
 
 export const focusSchema = z.discriminatedUnion("kind", [
@@ -38,6 +39,7 @@ export async function resolveContext(
     if (focus.snapshotId !== snapshot.id)
       throw new Error("关注内容属于另一源码版本，请新建对话");
     let title: string, content: string;
+    let reviewFlags: ChatAttachment["reviewFlags"];
     if (focus.kind === "article") {
       const article = store.get<KnowledgeArticle>("knowledge", focus.articleId);
       if (
@@ -49,6 +51,14 @@ export async function resolveContext(
       if (focus.excerpt && !article.content.includes(focus.excerpt))
         throw new Error("选中文本与保存的知识正文不匹配，请重新选择");
       title = `${article.title} · v${article.revision}${article.status === "stale" ? " · 待更新" : ""}`;
+      reviewFlags = store
+        .all<KnowledgeReview>("knowledge-review")
+        .filter(
+          (review) =>
+            review.articleId === article.id && review.status !== "resolved",
+        )
+        .map((review) => ({ flag: review.flag, reason: review.reason }));
+      if (reviewFlags.length) title += " · 待复核";
       content = focus.excerpt ?? article.content;
     } else {
       safePath(focus.path);
@@ -69,6 +79,7 @@ export async function resolveContext(
     const allowed = Math.min(24000, budget);
     if (allowed <= 0) throw new Error("关注内容超过上下文预算，请减少附件");
     result.push({
+      ...(reviewFlags?.length ? { reviewFlags } : {}),
       focus,
       title,
       content: content.slice(0, allowed),

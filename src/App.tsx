@@ -10,9 +10,22 @@ import {
 import Md from "./MarkdownView";
 import KnowledgeView from "./KnowledgeView";
 import ChatWorkspace from "./ChatWorkspace";
+import ArchiveDialog from "./ArchiveDialog";
+import ContextTraceView from "./ContextTraceView";
+import {
+  ObjectPanel,
+  InboxView,
+  OnboardingCard,
+  type OpenRelated,
+} from "./Operations";
 import SearchPanel, { type SearchHit } from "./SearchPanel";
 import SourcePeek, { RelatedKnowledge, type SourceTarget } from "./SourcePeek";
-import { readSession, writeSession, useStoredState } from "./reading";
+import {
+  readSession,
+  writeSession,
+  useStoredState,
+  clearReadingWorkspace,
+} from "./reading";
 import {
   Fan,
   GitBranch,
@@ -58,6 +71,8 @@ import {
   MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
+  Inbox,
+  Link2,
 } from "lucide-react";
 import { api, post } from "./api";
 import type {
@@ -70,6 +85,10 @@ import type {
   Conversation,
   Patch,
   ChatFocus,
+  WorkspaceOverview,
+  WorkspaceTarget,
+  InboxItem,
+  OnboardingStep,
 } from "../server/types";
 const CodeView = lazy(() => import("./CodeView"));
 type Page =
@@ -78,6 +97,7 @@ type Page =
   | "chat"
   | "todos"
   | "search"
+  | "inbox"
   | "activity"
   | "settings";
 const pageRoutes: Record<Page, string> = {
@@ -86,6 +106,7 @@ const pageRoutes: Record<Page, string> = {
   chat: "/chat",
   todos: "/todos",
   search: "/search",
+  inbox: "/inbox",
   activity: "/activity",
   settings: "/settings",
 };
@@ -285,7 +306,9 @@ export default function App() {
       location.pathname === "/" &&
       !location.search &&
       typeof last === "string" &&
-      /^\/(code|knowledge|chat|search|todos|activity|settings)(\?|$)/.test(last)
+      /^\/(code|knowledge|chat|search|todos|inbox|activity|settings)(\?|$)/.test(
+        last,
+      )
     )
       history.replaceState(null, "", last);
     return new URL(location.href);
@@ -340,11 +363,28 @@ export default function App() {
     ),
     [editingTodo, setEditingTodo] = useState<Todo | null>(null),
     [selectedTodoId, setSelectedTodoId] = useState(""),
-    [todoFilter, setTodoFilter] = useState("open");
+    [todoFilter, setTodoFilter] = useStoredState("todoFilter", "open");
   const [conversationId, setConversationId] = useState(""),
     [conversation, setConversation] = useState<Conversation | null>(null),
-    [draft, setDraft] = useState(""),
     [patches, setPatches] = useState<Patch[]>([]);
+  const [todoDrafts, setTodoDrafts] = useStoredState<Record<string, string>>(
+    "todoDrafts",
+    {},
+  );
+  const draftKey = `${repoId}:${selectedTodoId || "new"}`;
+  const draft = todoDrafts[draftKey] ?? "";
+  const setDraft = (value: string) =>
+    setTodoDrafts((previous) => ({ ...previous, [draftKey]: value }));
+  const [workspaceData, setWorkspaceData] = useState<WorkspaceOverview | null>(
+      null,
+    ),
+    [workspaceVersion, setWorkspaceVersion] = useState(0);
+  const [objectTarget, setObjectTarget] = useState<WorkspaceTarget | null>(
+      null,
+    ),
+    [requestedUpdate, setRequestedUpdate] = useState("");
+  const [inboxArchive, setInboxArchive] = useState<Conversation | null>(null);
+  const workspaceChanged = () => setWorkspaceVersion((version) => version + 1);
   const [chatStarter, setChatStarter] = useState<{
     id: number;
     text: string;
@@ -403,8 +443,10 @@ export default function App() {
   }, [repoId]);
   useEffect(() => {
     if (
-      !snapshot ||
-      snapshot.id !== snapshotId ||
+      (snapshotId
+        ? !snapshot || snapshot.id !== snapshotId
+        : !["inbox", "activity", "settings"].includes(page)) ||
+      !repoId ||
       repoData?.repo.id !== repoId ||
       initialLink.current.has("snapshot")
     )
@@ -436,7 +478,8 @@ export default function App() {
         return;
       restoringLocation.current = null;
     }
-    const params = new URLSearchParams({ repo: repoId, snapshot: snapshotId });
+    const params = new URLSearchParams({ repo: repoId });
+    if (snapshotId) params.set("snapshot", snapshotId);
     if (page === "code") {
       params.set("path", filePath);
       if (jumpLine) params.set("line", String(jumpLine));
@@ -535,6 +578,23 @@ export default function App() {
       if (currentRef.current.snapshotId === key) setSnapData(data);
     }
   }, []);
+  const reloadWorkspace = useCallback(async () => {
+    const key = currentRef.current.repoId;
+    if (!key) return;
+    const data = await api<WorkspaceOverview>(`/repos/${key}/workspace`);
+    if (currentRef.current.repoId === key) setWorkspaceData(data);
+  }, []);
+  const finishedJobs = jobs
+    .filter((job) => job.repoId === repoId && job.status !== "running")
+    .map((job) => `${job.id}:${job.status}`)
+    .join(",");
+  useEffect(() => {
+    setWorkspaceData(null);
+    setObjectTarget(null);
+  }, [repoId]);
+  useEffect(() => {
+    void reloadWorkspace().catch(notify);
+  }, [repoId, workspaceVersion, finishedJobs]);
   useEffect(() => {
     void loadBoot().catch(notify);
     const listener = () => setAuth(true);
@@ -634,7 +694,6 @@ export default function App() {
         c.todoId === (page === "todos" ? selectedTodoId || null : null),
     );
     setConversationId(c?.id ?? "");
-    setDraft("");
   }, [snapshotId, page, selectedTodoId, repoData?.conversations.length]);
   useEffect(() => {
     if (selectedTodoId)
@@ -715,6 +774,113 @@ export default function App() {
       openArticle(hit.articleId, hit.snapshotId);
     else navigate(hit.path, hit.line, hit.snapshotId, hit.endLine);
   };
+  const currentObject: WorkspaceTarget | undefined =
+    page === "code" && snapshot
+      ? selected?.path === filePath
+        ? { kind: "symbol", snapshotId, symbolId: selected.id }
+        : { kind: "file", snapshotId, path: filePath }
+      : page === "overview" && knowledgeArticleId
+        ? { kind: "article", articleId: knowledgeArticleId }
+        : page === "todos" && selectedTodoId
+          ? { kind: "todo", todoId: selectedTodoId }
+          : undefined;
+  useEffect(() => {
+    if (objectTarget && currentObject) setObjectTarget(currentObject);
+  }, [
+    page,
+    knowledgeArticleId,
+    filePath,
+    selected?.id,
+    selectedTodoId,
+    snapshotId,
+  ]);
+  const openRelated: OpenRelated = (item) => {
+    void run(async () => {
+      if (item.updateId) {
+        setRequestedUpdate(item.updateId);
+        setPage("inbox");
+        setObjectTarget(null);
+        return;
+      }
+      if (item.conversationId) {
+        setChatInitialId(item.conversationId);
+        if (item.snapshotId) setPinnedSnapshot(item.snapshotId);
+        setPage("chat");
+        setObjectTarget(null);
+        return;
+      }
+      const target = item.target;
+      if (!target) return;
+      if (target.kind === "article") {
+        const article = await api<{ snapshotId: string }>(
+          `/knowledge/${target.articleId}`,
+        );
+        openArticle(target.articleId, article.snapshotId);
+      } else if (target.kind === "todo") {
+        setTodoFilter("all");
+        setSelectedTodoId(target.todoId);
+        setPage("todos");
+      } else if (target.kind === "file")
+        previewSource(
+          target.path,
+          target.line ?? 1,
+          target.snapshotId,
+          target.endLine,
+        );
+      else {
+        const data = await api<SnapshotData>(`/snapshots/${target.snapshotId}`);
+        const symbol = data.symbols.find((s) => s.id === target.symbolId);
+        if (!symbol) throw new Error("该版本没有此函数");
+        navigate(symbol.path, symbol.line, target.snapshotId, symbol.endLine);
+      }
+    });
+  };
+  const handleInbox = (item: InboxItem) => {
+    if (item.proposalId && item.conversationId) {
+      void run(async () =>
+        setInboxArchive(
+          await api<Conversation>(`/conversations/${item.conversationId}`),
+        ),
+      );
+    } else if (item.target) {
+      openRelated({
+        id: item.id,
+        title: item.title,
+        detail: item.summary,
+        target: item.target,
+      });
+      if (item.reviewId) setObjectTarget(item.target);
+    } else if (item.jobId) setPage("activity");
+  };
+  const onboardingAction = (step: OnboardingStep) => {
+    const latestId = workspaceData?.onboarding.snapshotId;
+    if (step.key === "sync") {
+      void run(() => startJob(`/repos/${repoId}/sync`));
+      return;
+    }
+    if (step.key === "index") {
+      setPage("settings");
+      return;
+    }
+    if (!latestId) return;
+    // The guide always describes the latest snapshot, even while reading history.
+    setPinnedSnapshot(latestId);
+    if (step.key === "semantic") {
+      if (step.action === "验证语义导航")
+        void run(async () => {
+          await post(`/snapshots/${latestId}/semantic-check`);
+          await reloadWorkspace();
+        });
+      else setModal("compilation");
+    } else if (step.key === "analysis")
+      void run(() => startJob(`/snapshots/${latestId}/analyze`));
+    else if (step.key === "knowledge") {
+      if (step.status !== "pending") {
+        setKnowledgeArticleId("");
+        setPage("overview");
+      } else void run(() => startJob(`/snapshots/${latestId}/knowledge`));
+    }
+  };
   const startJob = async (path: string, body = {}) => {
     const job = await post<Job>(path, body);
     setJobs((prev) => [job, ...prev.filter((j) => j.id !== job.id)]);
@@ -757,6 +923,13 @@ export default function App() {
               <span>{time(m.createdAt)}</span>
             </div>
             <Md text={m.text} navigate={navigate} />
+            {m.trace && (
+              <ContextTraceView
+                trace={m.trace}
+                onCode={previewSource}
+                onArticle={openArticle}
+              />
+            )}
           </div>
         ))}
         {busy && conversationId && (
@@ -874,6 +1047,7 @@ export default function App() {
                 chat: "知识问答",
                 todos: "TODO 工作台",
                 search: "搜索知识库",
+                inbox: "结果收件箱",
                 activity: "任务记录",
                 settings: "项目与设置",
               }[page]
@@ -905,6 +1079,15 @@ export default function App() {
         >
           <MessageSquare size={16} />
           <span>提问</span>
+        </button>
+        <button
+          className="topbar-object"
+          aria-label="打开关联与复核"
+          title="当前对象的关联、关注与知识复核"
+          disabled={!currentObject}
+          onClick={() => setObjectTarget(currentObject ?? null)}
+        >
+          <Link2 size={16} />
         </button>
         <div className="heading-actions">
           {repo && (
@@ -1009,6 +1192,7 @@ export default function App() {
               ["chat", MessageSquare, "知识问答"],
               ["todos", ListTodo, "TODO"],
               ["search", Search, "搜索"],
+              ["inbox", Inbox, "收件箱"],
               ["activity", Activity, "任务记录"],
             ] as const
           ).map(([key, Icon, title]) => (
@@ -1025,6 +1209,13 @@ export default function App() {
                 <b>
                   {repoData?.todos.filter(
                     (t) => t.status === "open" || t.status === "in_progress",
+                  ).length ?? 0}
+                </b>
+              )}
+              {key === "inbox" && (
+                <b>
+                  {workspaceData?.inbox.filter(
+                    (item) => item.state === "pending",
                   ).length ?? 0}
                 </b>
               )}
@@ -1069,7 +1260,100 @@ export default function App() {
         </div>
       </aside>
       <main className={`main-content page-${page}`}>
-        {!repo ? (
+        {repo && page === "inbox" && (
+          <InboxView
+            key={repoId}
+            repoId={repoId}
+            data={workspaceData}
+            onOpen={openRelated}
+            onItem={handleInbox}
+            onChanged={workspaceChanged}
+            requestedUpdate={requestedUpdate}
+            onUpdateConsumed={() => setRequestedUpdate("")}
+          />
+        )}
+        {page === "activity" && (
+          <div className="scroll-page">
+            <div className="section-heading">
+              <h3>
+                执行记录 <span>{jobs.length}</span>
+              </h3>
+              <span>后台任务持久化保存，支持失败重试与运行中取消</span>
+            </div>
+            <div className="job-list">
+              {jobs.map((job) => (
+                <details
+                  className={`job-card ${job.status}`}
+                  key={job.id}
+                  open={job.status === "running" || job.status === "failed"}
+                >
+                  <summary>
+                    <span className="job-state-icon">
+                      {job.status === "running" ? (
+                        <LoaderCircle size={17} className="spin" />
+                      ) : job.status === "failed" ? (
+                        <AlertCircle size={17} />
+                      ) : (
+                        <CircleCheck size={17} />
+                      )}
+                    </span>
+                    <div>
+                      <strong>{job.title}</strong>
+                      <span>
+                        {time(job.createdAt)} · {job.kind}
+                      </span>
+                    </div>
+                    <Pill
+                      tone={
+                        job.status === "failed"
+                          ? "red"
+                          : job.status === "partial"
+                            ? "amber"
+                            : job.status === "running"
+                              ? "blue"
+                              : "subtle"
+                      }
+                    >
+                      {statusName[job.status]}
+                    </Pill>
+                    {job.status === "running" && (
+                      <button
+                        onClick={(e) => {
+                          e.preventDefault();
+                          void run(() => post(`/jobs/${job.id}/cancel`));
+                        }}
+                      >
+                        取消
+                      </button>
+                    )}
+                    <ChevronDown size={14} />
+                  </summary>
+                  <div className="job-events">
+                    {job.events.map((event, i) => (
+                      <div
+                        key={i}
+                        className={event.type === "error" ? "error-text" : ""}
+                      >
+                        <time>{time(event.at)}</time>
+                        <span>{event.message}</span>
+                      </div>
+                    ))}
+                    {!job.events.length && <p>任务已创建，等待执行。</p>}
+                    {job.error && <div className="job-error">{job.error}</div>}
+                  </div>
+                </details>
+              ))}
+              {!jobs.length && (
+                <Empty
+                  title="还没有执行记录"
+                  text="同步主线、更新 AI 分析或开始一段对话。"
+                />
+              )}
+            </div>
+          </div>
+        )}
+
+        {(page === "inbox" || page === "activity") && repo ? null : !repo ? (
           <Empty
             title="连接你的第一个代码仓库"
             text="选择 Linux 仓库、主线分支以及目标 cooling device 路径。"
@@ -1080,16 +1364,35 @@ export default function App() {
             </Button>
           </Empty>
         ) : !snapshot ? (
-          <Empty
-            title="正在准备代码快照"
-            text="首次同步完成后，代码索引与文件树会出现在这里。"
-          >
-            <Button onClick={() => setPage("activity")}>查看同步进度</Button>
-          </Empty>
+          <div className="no-snapshot-guide">
+            {workspaceData && (
+              <OnboardingCard
+                data={workspaceData.onboarding}
+                busy={busy || syncing}
+                onAction={onboardingAction}
+              />
+            )}
+            <Empty
+              title="正在准备代码快照"
+              text="首次同步完成后，代码索引与文件树会出现在这里。"
+            >
+              <Button onClick={() => setPage("inbox")}>
+                查看同步异常与待处理项
+              </Button>
+            </Empty>
+          </div>
         ) : (
           <>
             {page === "code" && (
               <>
+                {!repo.demo && workspaceData && (
+                  <OnboardingCard
+                    data={workspaceData.onboarding}
+                    busy={busy || syncing}
+                    onAction={onboardingAction}
+                    compact
+                  />
+                )}
                 <div className="context-strip">
                   <span>
                     <GitBranch size={13} />
@@ -1632,6 +1935,11 @@ export default function App() {
                 }
                 notify={notify}
                 onNavigate={previewSource}
+                onInspect={(articleId) =>
+                  setObjectTarget({ kind: "article", articleId })
+                }
+                onChanged={workspaceChanged}
+                reviewVersion={workspaceVersion}
                 onReading={(id, focus) => {
                   setKnowledgeArticleId(id);
                   setReadingFocus(focus);
@@ -1896,93 +2204,15 @@ export default function App() {
               </div>
             )}
 
-            {page === "activity" && (
-              <div className="scroll-page">
-                <div className="section-heading">
-                  <h3>
-                    执行记录 <span>{jobs.length}</span>
-                  </h3>
-                  <span>后台任务持久化保存，支持失败重试与运行中取消</span>
-                </div>
-                <div className="job-list">
-                  {jobs.map((job) => (
-                    <details
-                      className={`job-card ${job.status}`}
-                      key={job.id}
-                      open={job.status === "running" || job.status === "failed"}
-                    >
-                      <summary>
-                        <span className="job-state-icon">
-                          {job.status === "running" ? (
-                            <LoaderCircle size={17} className="spin" />
-                          ) : job.status === "failed" ? (
-                            <AlertCircle size={17} />
-                          ) : (
-                            <CircleCheck size={17} />
-                          )}
-                        </span>
-                        <div>
-                          <strong>{job.title}</strong>
-                          <span>
-                            {time(job.createdAt)} · {job.kind}
-                          </span>
-                        </div>
-                        <Pill
-                          tone={
-                            job.status === "failed"
-                              ? "red"
-                              : job.status === "partial"
-                                ? "amber"
-                                : job.status === "running"
-                                  ? "blue"
-                                  : "subtle"
-                          }
-                        >
-                          {statusName[job.status]}
-                        </Pill>
-                        {job.status === "running" && (
-                          <button
-                            onClick={(e) => {
-                              e.preventDefault();
-                              void run(() => post(`/jobs/${job.id}/cancel`));
-                            }}
-                          >
-                            取消
-                          </button>
-                        )}
-                        <ChevronDown size={14} />
-                      </summary>
-                      <div className="job-events">
-                        {job.events.map((event, i) => (
-                          <div
-                            key={i}
-                            className={
-                              event.type === "error" ? "error-text" : ""
-                            }
-                          >
-                            <time>{time(event.at)}</time>
-                            <span>{event.message}</span>
-                          </div>
-                        ))}
-                        {!job.events.length && <p>任务已创建，等待执行。</p>}
-                        {job.error && (
-                          <div className="job-error">{job.error}</div>
-                        )}
-                      </div>
-                    </details>
-                  ))}
-                  {!jobs.length && (
-                    <Empty
-                      title="还没有执行记录"
-                      text="同步主线、更新 AI 分析或开始一段对话。"
-                    />
-                  )}
-                </div>
-              </div>
-            )}
-
             {page === "settings" && (
               <div className="scroll-page settings-page">
+                {workspaceData && (
+                  <OnboardingCard
+                    data={workspaceData.onboarding}
+                    busy={busy || syncing}
+                    onAction={onboardingAction}
+                  />
+                )}
                 <section className="card">
                   <div className="card-title">
                     <GitBranch size={17} />
@@ -2154,6 +2384,30 @@ export default function App() {
                 </section>
                 <section className="card">
                   <div className="card-title">
+                    <BookOpen size={17} />
+                    <h3>此浏览器的阅读工作区</h3>
+                  </div>
+                  <p className="quiet">
+                    文件与位置、文章修订、筛选条件、聊天和笔记草稿保存在此浏览器，重开后恢复；不跨设备同步。明确的代码或文章链接优先定位。
+                  </p>
+                  <details>
+                    <summary>清除本地恢复记录</summary>
+                    <p className="quiet">
+                      将清除阅读位置、筛选条件与未发送/未保存草稿，保留服务器上的知识、对话、关注与复核记录。
+                    </p>
+                    <Button
+                      small
+                      onClick={() => {
+                        clearReadingWorkspace();
+                        location.replace("/");
+                      }}
+                    >
+                      确认清除此浏览器阅读记录和草稿
+                    </Button>
+                  </details>
+                </section>
+                <section className="card">
+                  <div className="card-title">
                     <Download size={17} />
                     <h3>数据可迁移</h3>
                   </div>
@@ -2229,6 +2483,38 @@ export default function App() {
           </section>
         )}
       </main>
+      {objectTarget && repo && (
+        <ObjectPanel
+          key={`${repoId}:${JSON.stringify(objectTarget)}`}
+          repoId={repoId}
+          target={objectTarget}
+          onClose={() => setObjectTarget(null)}
+          onOpen={openRelated}
+          onChanged={workspaceChanged}
+          onDiscuss={(starter) => {
+            setChatStarter({ id: Date.now(), ...starter });
+            setChatOpen(true);
+            setObjectTarget(null);
+          }}
+        />
+      )}
+      {inboxArchive && (
+        <ArchiveDialog
+          conversation={inboxArchive}
+          jobs={jobs}
+          busy={busy}
+          onJob={(job) =>
+            setJobs((prev) => [job, ...prev.filter((j) => j.id !== job.id)])
+          }
+          notify={notify}
+          onClose={() => setInboxArchive(null)}
+          onSaved={(article) => {
+            setInboxArchive(null);
+            openArticle(article.id, article.snapshotId);
+            workspaceChanged();
+          }}
+        />
+      )}
       {quickSearch && snapshot && (
         <div
           className="command-overlay"
@@ -2297,15 +2583,21 @@ export default function App() {
             if (e.target === e.currentTarget) setModal(null);
           }}
         >
-          <div className="modal">
+          <div
+            className="modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="workspace-modal-title"
+          >
             <button
               className="modal-close icon-button"
               title="关闭"
+              aria-label="关闭弹窗"
               onClick={() => setModal(null)}
             >
               <X size={18} />
             </button>
-            <h2>
+            <h2 id="workspace-modal-title">
               {modal === "repo"
                 ? "连接代码仓库"
                 : modal === "todo"
@@ -2341,6 +2633,7 @@ export default function App() {
                     await loadBoot();
                     setRepoId(data.repo.id);
                     setJobs((prev) => [data.job, ...prev]);
+                    setPage("settings");
                   } else if (modal === "todo") {
                     if (editingTodo)
                       await api(`/todos/${editingTodo.id}`, {
@@ -2376,6 +2669,7 @@ export default function App() {
                       label: form.get("label"),
                     });
                     await reloadSnapshot();
+                    await reloadWorkspace();
                   }
                   setModal(null);
                 });

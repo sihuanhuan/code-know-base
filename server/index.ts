@@ -15,6 +15,8 @@ import { Repositories, nextDaily, safePath, inScope } from "./repositories.ts";
 import { Dsh } from "./dsh.ts";
 import { Ai } from "./ai.ts";
 import { resolveContext, focusSchema, articleLinks } from "./context.ts";
+import { Workspace } from "./workspace.ts";
+import { workspaceRoutes } from "./workspace-api.ts";
 import type {
   Repo,
   Snapshot,
@@ -117,6 +119,48 @@ export async function createApplication(
       return `本次未启动 AI 分析：${(e as Error).message}；待分析状态保留`;
     }
   };
+  const workspace = new Workspace(store, ai.knowledge);
+  workspaceRoutes(app, store, workspace, ai, repos);
+  const summarizeWorkspace = (
+    repoId: string,
+    sourceId: string,
+    work: () => void,
+  ) => {
+    try {
+      work();
+    } catch (error) {
+      // Summary generation is secondary: never report a published mutation as failed.
+      const message = `更新影响整理失败：${String(error)}；原操作结果保留，请检查关联数据。`;
+      try {
+        store.put("job", {
+          id: `workspace:${sourceId}`,
+          repoId,
+          kind: "workspace-summary",
+          title: "整理关注项与更新摘要",
+          status: "failed",
+          createdAt: now(),
+          endedAt: now(),
+          events: [],
+          error: message,
+          result: { sourceId },
+        });
+      } catch {
+        console.error(message);
+      }
+    }
+  };
+  const updateWorkspace = (job: import("./types.ts").Job) => {
+    if (!job.endedAt || !job.repoId || job.kind === "workspace-summary") return;
+    summarizeWorkspace(job.repoId, job.id, () => {
+      if (job.kind === "sync") {
+        const snapshot = (job.result as { snapshot?: Snapshot } | null)
+          ?.snapshot;
+        if (snapshot) workspace.recordSnapshot(snapshot);
+      }
+      workspace.refreshWatches(job.repoId!);
+    });
+  };
+  jobs.events.on("change", updateWorkspace);
 
   app.get("/api/bootstrap", async (_req, res) =>
     res.json({
@@ -390,7 +434,12 @@ export async function createApplication(
           label: z.string().min(1).max(200),
         })
         .parse(req.body);
-    res.json(await ai.updateCompilation(snapshot, input));
+    const before = ai.knowledge.fingerprint(snapshot);
+    const result = await ai.updateCompilation(snapshot, input);
+    summarizeWorkspace(snapshot.repoId, `build:${id()}`, () =>
+      workspace.recordBuild(getSnapshot(snapshot.id), before),
+    );
+    res.json(result);
   });
   app.post("/api/snapshots/:id/lsp", async (req, res) => {
     const snapshot = getSnapshot(req.params.id);
@@ -511,17 +560,19 @@ export async function createApplication(
         existing.snapshotId !== snapshot.id)
     )
       throw new Error("只能修订同一快照的个人笔记；AI 文章请另存为笔记");
-    res.status(201).json(
-      ai.knowledge.save(snapshot, {
-        seriesId: existing?.seriesId,
-        topic: "note",
-        title: input.title,
-        summary: input.summary,
-        content: input.content,
-        references: [],
-        origin: "user",
-      }),
+    const saved = ai.knowledge.save(snapshot, {
+      seriesId: existing?.seriesId,
+      topic: "note",
+      title: input.title,
+      summary: input.summary,
+      content: input.content,
+      references: [],
+      origin: "user",
+    });
+    summarizeWorkspace(snapshot.repoId, saved.id, () =>
+      workspace.refreshWatches(snapshot.repoId),
     );
+    res.status(201).json(saved);
   });
   app.post("/api/dsh/check", async (_req, res) => {
     const cwd = join(data, "connection-check");
@@ -604,7 +655,11 @@ export async function createApplication(
         content: z.string().trim().min(1).max(50000),
       })
       .parse(req.body);
-    res.json(ai.knowledge.accept(req.params.id, edit));
+    const article = ai.knowledge.accept(req.params.id, edit);
+    summarizeWorkspace(article.repoId, article.id, () =>
+      workspace.refreshWatches(article.repoId),
+    );
+    res.json(article);
   });
   app.post("/api/todos", (req, res) => {
     const input = z
@@ -647,7 +702,11 @@ export async function createApplication(
         priority: z.enum(["high", "medium", "low"]).optional(),
       })
       .parse(req.body);
-    res.json(store.put("todo", { ...todo, ...input, updatedAt: now() }));
+    const updated = store.put("todo", { ...todo, ...input, updatedAt: now() });
+    summarizeWorkspace(todo.repoId, `todo:${id()}`, () =>
+      workspace.refreshWatches(todo.repoId),
+    );
+    res.json(updated);
   });
   app.get("/api/todos/:id/patches", (req, res) =>
     res.json(store.patches(req.params.id)),
@@ -733,8 +792,10 @@ export async function createApplication(
     repos,
     jobs,
     ai,
+    workspace,
     close: () => {
       clearInterval(scheduler);
+      jobs.events.off("change", updateWorkspace);
       repos.close();
     },
   };

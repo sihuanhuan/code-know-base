@@ -73,6 +73,153 @@ export interface Message {
   createdAt: string;
   jobId?: string;
   context?: ChatAttachment[];
+  trace?: ContextTrace;
+}
+export interface ContextMaterial {
+  kind:
+    | "focus"
+    | "code"
+    | "knowledge"
+    | "analysis"
+    | "relation"
+    | "search"
+    | "todo"
+    | "patch";
+  title: string;
+  reason: string;
+  characters: number;
+  truncated: boolean;
+  snapshotId: string;
+  path?: string;
+  line?: number;
+  endLine?: number;
+  articleId?: string;
+  excerpt?: string;
+  stale?: boolean;
+}
+export interface ContextTrace {
+  snapshotId: string;
+  commit: string;
+  buildLabel: string;
+  createdAt: string;
+  promptCharacters: number;
+  estimatedInputTokens: { min: number; max: number };
+  actualInputTokens: null;
+  actualCost: null;
+  elapsedMs?: number;
+  materials: ContextMaterial[];
+  omitted: { reason: string; count: number; examples: string[] }[];
+  notice: string;
+}
+export type WorkspaceTarget =
+  | { kind: "symbol"; snapshotId: string; symbolId: string }
+  | {
+      kind: "file";
+      snapshotId: string;
+      path: string;
+      line?: number;
+      endLine?: number;
+    }
+  | { kind: "article"; articleId: string }
+  | { kind: "todo"; todoId: string };
+export interface Watch {
+  id: string;
+  repoId: string;
+  objectKey: string;
+  target: WorkspaceTarget;
+  title: string;
+  createdAt: string;
+  digest?: string;
+}
+export interface KnowledgeReview {
+  id: string;
+  repoId: string;
+  articleId: string;
+  seriesId: string;
+  snapshotId: string;
+  flag: "incorrect" | "outdated" | "unverified";
+  reason: string;
+  status: "open" | "in_progress" | "resolved";
+  resolution: string;
+  replacementArticleId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+export interface UpdateImpact {
+  target: WorkspaceTarget;
+  title: string;
+  reasons: string[];
+  followed: boolean;
+}
+export interface WorkspaceUpdate {
+  id: string;
+  repoId: string;
+  snapshotId: string;
+  previousId: string | null;
+  kind: "source" | "build" | "knowledge" | "todo";
+  title: string;
+  createdAt: string;
+  changes: { path: string; kind: "added" | "modified" | "deleted" }[];
+  impacts: UpdateImpact[];
+  omittedImpacts?: number;
+}
+export interface RelatedItem {
+  id: string;
+  title: string;
+  detail: string;
+  target?: WorkspaceTarget;
+  conversationId?: string;
+  snapshotId?: string;
+  updateId?: string;
+}
+export interface ObjectOverview {
+  target: WorkspaceTarget;
+  title: string;
+  objectKey: string;
+  snapshotId: string;
+  commit: string;
+  watch: Watch | null;
+  reviews: KnowledgeReview[];
+  groups: {
+    kind: string;
+    label: string;
+    items: RelatedItem[];
+    hasMore: boolean;
+  }[];
+}
+export interface OnboardingStep {
+  key: "sync" | "index" | "semantic" | "analysis" | "knowledge";
+  title: string;
+  status: "ready" | "partial" | "pending";
+  detail: string;
+  action: string;
+}
+export interface WorkspaceOverview {
+  watches: Watch[];
+  updates: WorkspaceUpdate[];
+  inbox: InboxItem[];
+  onboarding: {
+    demo: boolean;
+    snapshotId: string | null;
+    steps: OnboardingStep[];
+  };
+}
+export interface InboxItem {
+  fingerprint?: string;
+  id: string;
+  repoId: string;
+  kind: "update" | "failure" | "proposal" | "review" | "todo";
+  title: string;
+  summary: string;
+  createdAt: string;
+  state: "pending" | "done";
+  target?: WorkspaceTarget;
+  snapshotId?: string;
+  conversationId?: string;
+  jobId?: string;
+  proposalId?: string;
+  updateId?: string;
+  reviewId?: string;
 }
 export type ChatFocus =
   | { kind: "article"; snapshotId: string; articleId: string; excerpt?: string }
@@ -84,6 +231,7 @@ export type ChatFocus =
       endLine: number;
     };
 export interface ChatAttachment {
+  reviewFlags?: { flag: KnowledgeReview["flag"]; reason: string }[];
   focus: ChatFocus;
   title: string;
   content: string;

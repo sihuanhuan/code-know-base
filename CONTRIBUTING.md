@@ -14,6 +14,7 @@
 - 数据事务/查询：`server/store.ts`、`server/knowledge.ts`。涉及持久化字段必须说明旧数据处理方式。
 - 仓库/构建/补丁：`server/repositories.ts`；文本索引：`server/indexer.ts`；语义查询：`server/clangd.ts`。
 - 模型协议只放 `server/dsh.ts`；业务提示词、Schema 和任务编排放 `server/ai.ts`，不要让 UI 解析原始 dsh 事件。
+- 关注/影响/复核/收件箱：`server/workspace.ts` 与 `workspace-api.ts`；聊天材料清单：`server/trace.ts`，预览必须共用实际发送材料，不能编造费用。
 - 页面编排：`src/App.tsx`；代码、知识、聊天、聚合分别有独立组件。后续继续按功能拆分，避免扩大主组件与全局样式的职责。
 
 TypeScript 开启 strict；对外输入用 Zod 等显式校验。生成 Markdown 不开启原始 HTML。保留现有中文用户界面、错误提示、来源与过期标识。项目尚未配置 lint/formatter 脚本，不要在功能提交里无关地格式化整库。

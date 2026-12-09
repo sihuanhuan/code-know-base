@@ -14,6 +14,7 @@ import {
   ChevronRight,
   Download,
   Pencil,
+  ClipboardCheck,
 } from "lucide-react";
 import { api, post } from "./api";
 import Md from "./MarkdownView";
@@ -25,6 +26,7 @@ import type {
   Job,
   KnowledgeArticle,
   ChatFocus,
+  KnowledgeReview,
 } from "../server/types";
 
 const topicNames: Record<string, string> = {
@@ -64,6 +66,9 @@ type Props = {
     endLine?: number,
   ) => void;
   onAsk: (question: string, snapshotId: string, context?: ChatFocus[]) => void;
+  onInspect?: (articleId: string) => void;
+  onChanged?: () => void;
+  reviewVersion?: number;
   onReading?: (articleId: string, focus: ChatFocus) => void;
   initialArticleId?: string;
   onConversation: (conversationId: string, snapshotId: string) => void;
@@ -81,6 +86,9 @@ export default function KnowledgeView({
   initialArticleId,
   onConversation,
   onReading,
+  onInspect,
+  onChanged,
+  reviewVersion,
 }: Props) {
   const opened = useRef("");
   const [articles, setArticles] = useState<KnowledgeArticle[]>([]),
@@ -110,16 +118,21 @@ export default function KnowledgeView({
     ),
     [selectedExcerpt, setSelectedExcerpt] = useState(""),
     [linkError, setLinkError] = useState("");
+  const [reviews, setReviews] = useState<KnowledgeReview[]>([]);
   const articleScroll = useRef<HTMLDivElement>(null);
   const readingCallback = useRef(onReading);
   readingCallback.current = onReading;
-  const [editor, setEditor] = useState<{
+  const [editorOpen, setEditorOpen] = useStoredState(
+    `note.${repo.id}.${snapshot.id}.open`,
+    false,
+  );
+  const [editor, setEditor] = useStoredState<{
       articleId?: string;
       snapshotId: string;
       title: string;
       summary: string;
       content: string;
-    } | null>(null),
+    } | null>(`note.${repo.id}.${snapshot.id}`, null),
     [saving, setSaving] = useState(false),
     [loading, setLoading] = useState(true);
   const completed = jobs
@@ -169,6 +182,7 @@ export default function KnowledgeView({
         if (cancelled) return;
         if (article.repoId !== repo.id)
           throw new Error("知识条目不属于当前项目");
+        setEditorOpen(false);
         setLinkedArticle(article);
         setTab("topics");
         setQuery("");
@@ -205,6 +219,21 @@ export default function KnowledgeView({
     linkedArticle.seriesId === active?.seriesId
       ? linkedArticle
       : active);
+  useEffect(() => {
+    if (!article) {
+      setReviews([]);
+      return;
+    }
+    let cancelled = false;
+    void api<KnowledgeReview[]>(`/knowledge/${article.id}/reviews`)
+      .then((rows) => {
+        if (!cancelled) setReviews(rows);
+      })
+      .catch(notify);
+    return () => {
+      cancelled = true;
+    };
+  }, [article?.id, reviewVersion]);
   useEffect(() => {
     setRevisions([]);
     if (!active) return;
@@ -258,8 +287,16 @@ export default function KnowledgeView({
     void post<Job>(`/snapshots/${snapshot.id}/knowledge`, { force })
       .then(onJob)
       .catch(notify);
-  const createNote = () =>
-    setEditor({ snapshotId: snapshot.id, title: "", summary: "", content: "" });
+  const createNote = () => {
+    if (!editor)
+      setEditor({
+        snapshotId: snapshot.id,
+        title: "",
+        summary: "",
+        content: "",
+      });
+    setEditorOpen(true);
+  };
   const save = async () => {
     if (!editor) return;
     setSaving(true);
@@ -276,6 +313,8 @@ export default function KnowledgeView({
       setRevisionId(saved.id);
       setLinkedArticle(saved);
       setEditor(null);
+      setEditorOpen(false);
+      onChanged?.();
     } catch (e) {
       notify(e);
     } finally {
@@ -354,7 +393,7 @@ export default function KnowledgeView({
                     setSelectedId(a.seriesId);
                     setRevisionId(a.id);
                     setLinkedArticle(a);
-                    setEditor(null);
+                    setEditorOpen(false);
                   }}
                 >
                   <span className="knowledge-item-label">
@@ -428,14 +467,23 @@ export default function KnowledgeView({
         </div>
       </aside>
       <section className="knowledge-reader">
-        {editor ? (
+        {editor && !editorOpen && (
+          <div className="note-draft-notice">
+            有未保存笔记草稿 · {editor.title || "未命名"}
+            <button onClick={() => setEditorOpen(true)}>继续编辑</button>
+          </div>
+        )}
+        {editor && editorOpen ? (
           <>
             <div className="reader-toolbar">
               <span>
                 <Pencil size={14} />
                 {editor.articleId ? "修订个人笔记" : "新建个人笔记"}
               </span>
-              <button onClick={() => setEditor(null)} aria-label="关闭笔记编辑">
+              <button
+                onClick={() => setEditorOpen(false)}
+                aria-label="关闭笔记编辑"
+              >
                 <X size={16} />
               </button>
             </div>
@@ -474,7 +522,16 @@ export default function KnowledgeView({
                 />
               </label>
               <div className="note-save">
-                <span>独立保存，每次修改保留一个修订。</span>
+                <span>未保存草稿仅在此浏览器恢复。保存后保留文章修订。</span>
+                <button
+                  className="button small"
+                  onClick={() => {
+                    setEditor(null);
+                    setEditorOpen(false);
+                  }}
+                >
+                  丢弃草稿
+                </button>
                 <button
                   className="button primary"
                   disabled={
@@ -523,21 +580,34 @@ export default function KnowledgeView({
                 {article.origin === "dsh" ? "AI 沉淀" : "个人笔记"}
               </span>
               <div>
+                {onInspect && (
+                  <button
+                    title="关联与知识复核"
+                    onClick={() => onInspect(article.id)}
+                  >
+                    <ClipboardCheck size={15} />
+                  </button>
+                )}
                 <button title="下载 Markdown" onClick={() => download(article)}>
                   <Download size={14} />
                 </button>
                 {article.origin === "user" && (
                   <button
                     title="编辑个人笔记"
-                    onClick={() =>
+                    onClick={() => {
+                      if (editor) {
+                        setEditorOpen(true);
+                        return;
+                      }
                       setEditor({
                         articleId: article.id,
                         snapshotId: article.snapshotId,
                         title: article.title,
                         summary: article.summary,
                         content: article.content,
-                      })
-                    }
+                      });
+                      setEditorOpen(true);
+                    }}
                   >
                     <Pencil size={14} />
                   </button>
@@ -623,6 +693,32 @@ export default function KnowledgeView({
                   <div className="knowledge-notice">
                     构建配置已更新，这篇文章保留原有结论，需要重新核对。可点击“重新沉淀”生成新修订。
                   </div>
+                )}
+                {reviews.some((review) => review.status !== "resolved") && (
+                  <button
+                    className="article-review-notice"
+                    onClick={() => onInspect?.(article.id)}
+                  >
+                    <ClipboardCheck size={15} />
+                    此修订有{" "}
+                    {
+                      reviews.filter((review) => review.status !== "resolved")
+                        .length
+                    }{" "}
+                    项未完成复核：
+                    {reviews
+                      .filter((review) => review.status !== "resolved")
+                      .map(
+                        (review) =>
+                          ({
+                            incorrect: "有误",
+                            outdated: "过期",
+                            unverified: "待验证",
+                          })[review.flag],
+                      )
+                      .join("、")}{" "}
+                    · 查看依据与修订流程
+                  </button>
                 )}
                 <Md
                   text={article.content}

@@ -1,16 +1,33 @@
-import { useState, useEffect, useLayoutEffect, type RefObject } from "react";
+import {
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useCallback,
+  type Dispatch,
+  type SetStateAction,
+  type RefObject,
+} from "react";
 
 export function readSession<T>(key: string, fallback: T): T {
-  try {
-    return (
-      JSON.parse(sessionStorage.getItem(`cooldevice.${key}`) ?? "null") ??
-      fallback
-    );
-  } catch {
-    return fallback;
+  for (const kind of ["sessionStorage", "localStorage"] as const) {
+    try {
+      const prefix =
+        kind === "sessionStorage" ? "cooldevice." : "cooldevice.resume.";
+      const raw = window[kind].getItem(prefix + key);
+      if (raw !== null) return JSON.parse(raw) ?? fallback;
+    } catch {
+      /* Try the other storage if this one is unavailable or corrupt. */
+    }
   }
+  return fallback;
 }
+
 export function writeSession(key: string, value: unknown) {
+  try {
+    localStorage.setItem(`cooldevice.resume.${key}`, JSON.stringify(value));
+  } catch {
+    /* Browser persistence is optional. */
+  }
   try {
     sessionStorage.setItem(`cooldevice.${key}`, JSON.stringify(value));
   } catch {
@@ -18,10 +35,49 @@ export function writeSession(key: string, value: unknown) {
   }
 }
 export function useStoredState<T>(key: string, fallback: T) {
-  const [value, setValue] = useState<T>(() => readSession(key, fallback));
+  const [stored, setStored] = useState(() => ({
+    key,
+    value: readSession(key, fallback),
+  }));
+  const value = stored.key === key ? stored.value : readSession(key, fallback);
+  if (stored.key !== key) setStored({ key, value });
+  const setValue: Dispatch<SetStateAction<T>> = useCallback(
+    (next) => {
+      setStored((previous) => {
+        const current =
+          previous.key === key ? previous.value : readSession(key, fallback);
+        return {
+          key,
+          value:
+            typeof next === "function"
+              ? (next as (value: T) => T)(current)
+              : next,
+        };
+      });
+    },
+    [key],
+  );
   useEffect(() => writeSession(key, value), [key, value]);
   return [value, setValue] as const;
 }
+export function clearReadingWorkspace() {
+  for (const kind of ["sessionStorage", "localStorage"] as const) {
+    try {
+      const storage = window[kind];
+      const prefix =
+        kind === "sessionStorage" ? "cooldevice." : "cooldevice.resume.";
+      const keys = Array.from({ length: storage.length }, (_, i) =>
+        storage.key(i),
+      );
+      keys
+        .filter((key): key is string => !!key?.startsWith(prefix))
+        .forEach((key) => storage.removeItem(key));
+    } catch {
+      /* Storage is optional. */
+    }
+  }
+}
+
 export function useReadingScroll(
   ref: RefObject<HTMLElement | null>,
   key: string,

@@ -751,3 +751,384 @@ test("code reading state and classified search resume while explicit links overr
     fullPage: true,
   });
 });
+
+test("follows, revision review, action inbox and context preview form a visible workflow", async ({
+  page,
+  request,
+}) => {
+  const boot = await (await request.get("/api/bootstrap")).json(),
+    repo = boot.repos[0],
+    snapshotId = repo.currentSnapshot;
+  const note = await (
+    await request.post("/api/knowledge", {
+      data: {
+        snapshotId,
+        title: "知识复核闭环验收",
+        summary: "需要用户确认的结论",
+        content: `状态上限的结论仍需验证。\n\n[实现依据](/code?${new URLSearchParams({ snapshot: snapshotId, path: "drivers/thermal/demo_cooling.c", line: "25", endLine: "34" })})`,
+      },
+    })
+  ).json();
+  await page.goto(`/knowledge?snapshot=${snapshotId}&article=${note.id}`);
+  await expect(page.locator(".knowledge-article > h2")).toHaveText(note.title);
+  await page
+    .getByRole("button", { name: "打开关联与复核", exact: true })
+    .click();
+  const panel = page.getByRole("dialog", { name: "关联与复核", exact: true });
+  await panel.getByRole("button", { name: "关注", exact: true }).click();
+  await expect(
+    panel.getByRole("button", { name: "已关注", exact: true }),
+  ).toBeVisible();
+  await expect(panel.getByRole("region", { name: "相关代码" })).toContainText(
+    "demo_cooling.c",
+  );
+  await panel
+    .getByRole("combobox", { name: "知识复核标记" })
+    .selectOption("unverified");
+  await panel
+    .getByRole("textbox", { name: "复核依据" })
+    .fill("状态上限未做边界输入和硬件验证，需要重新核对。");
+  await panel.getByRole("button", { name: "保存复核标记" }).click();
+  await expect(panel.locator(".review-record")).toContainText("待复核");
+  await panel.getByRole("button", { name: "关闭关联区" }).click();
+  await expect(page.locator(".article-review-notice")).toContainText("待验证");
+  await page.getByRole("button", { name: "收件箱", exact: true }).click();
+  const reviewItem = page
+    .locator(".inbox-card.review")
+    .filter({ hasText: note.title });
+  await expect(reviewItem).toBeVisible();
+  await reviewItem.getByRole("button", { name: "归档", exact: true }).click();
+  await expect(reviewItem).toHaveCount(0);
+  await page.getByRole("tab", { name: "已归档", exact: true }).click();
+  await expect(reviewItem).toBeVisible();
+  await reviewItem
+    .getByRole("button", { name: "恢复待处理", exact: true })
+    .click();
+  await page.getByRole("tab", { name: /待处理/ }).click();
+  await reviewItem.getByRole("button", { name: "查看处理" }).click();
+  await expect(panel).toBeVisible();
+  await panel
+    .getByRole("button", { name: "开始修订讨论", exact: true })
+    .click();
+  const dock = page.getByRole("region", { name: "上下文会话", exact: true });
+  await expect(dock).toBeVisible();
+  await expect(dock.locator(".focus-attachment")).toContainText("v1");
+  await expect(dock.getByRole("textbox", { name: "知识库提问" })).toHaveValue(
+    /请复核.*v1/s,
+  );
+  await dock.getByRole("button", { name: "材料与预算", exact: true }).click();
+  await expect(dock.locator(".context-trace")).toContainText(
+    "实际 token：未提供",
+  );
+  await expect(dock.locator(".trace-materials")).toContainText(note.title);
+  await dock.locator(".trace-omitted > summary").click();
+  await expect(dock.locator(".trace-omitted")).toContainText(
+    "无法审计完整实际读取量",
+  );
+  await page.screenshot({
+    path: "test-results/review-context-workflow.png",
+    fullPage: true,
+  });
+  await page.getByRole("button", { name: "关闭全局会话", exact: true }).click();
+  await page
+    .getByRole("button", { name: "关联与知识复核", exact: true })
+    .click();
+  await panel.locator(".review-record summary").click();
+  const replacement = await (
+    await request.post("/api/knowledge", {
+      data: {
+        articleId: note.id,
+        snapshotId,
+        title: note.title,
+        summary: "保留未知项",
+        content: "修订结论：当前仍缺少硬件验证，不能推定安全。",
+      },
+    })
+  ).json();
+  await page.reload();
+  await page
+    .getByRole("button", { name: "关联与知识复核", exact: true })
+    .click();
+  await panel.locator(".review-record summary").click();
+  await panel
+    .getByRole("combobox", { name: /^替代结论/ })
+    .selectOption(replacement.id);
+  await panel
+    .getByRole("textbox", { name: /^处置说明/ })
+    .fill("已核对源码，新修订明确保留硬件验证未知项。");
+  await panel.getByRole("button", { name: "完成复核", exact: true }).click();
+  await expect(panel.locator(".review-record")).toContainText("已完成");
+  await expect(page.locator(".article-review-notice")).toHaveCount(0);
+  const old = await (await request.get(`/api/knowledge/${note.id}`)).json();
+  expect(old.content).toBe(note.content);
+});
+
+test("reopened browser workspace restores filters, note and chat drafts without overriding article links", async ({
+  page,
+  context,
+  request,
+}) => {
+  const boot = await (await request.get("/api/bootstrap")).json(),
+    snapshotId = boot.repos[0].currentSnapshot;
+  const note = await (
+    await request.post("/api/knowledge", {
+      data: {
+        snapshotId,
+        title: "显式链接优先验收",
+        summary: "草稿需要独立恢复",
+        content: "用户明确打开的原修订不能被未保存草稿遮住。",
+      },
+    })
+  ).json();
+  await page.goto(`/knowledge?snapshot=${snapshotId}&article=${note.id}`);
+  await expect(page.locator(".knowledge-article > h2")).toHaveText(note.title);
+  await page.getByRole("button", { name: "新建个人笔记", exact: true }).click();
+  await page
+    .getByRole("textbox", { name: "笔记标题" })
+    .fill("跨页面未保存草稿");
+  await page
+    .getByRole("textbox", { name: "笔记正文" })
+    .fill("保存到浏览器，尚未发布到服务器。");
+  await page.getByRole("button", { name: "代码浏览", exact: true }).click();
+  await page.getByRole("button", { name: "打开全局会话", exact: true }).click();
+  const dock = page.getByRole("region", { name: "上下文会话", exact: true });
+  await dock
+    .getByRole("textbox", { name: "知识库提问" })
+    .fill("重开浏览器标签仍要保留这条问题草稿");
+  await page
+    .getByRole("button", { name: "搜索知识与代码", exact: true })
+    .click();
+  await page.locator("#global-search").fill("cooling_state_to_pwm");
+  await page
+    .getByRole("combobox", { name: "搜索内容类型" })
+    .selectOption("symbols");
+  await expect(page.locator(".search-result").first()).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        localStorage.getItem("cooldevice.resume.lastLocation"),
+      ),
+    )
+    .toContain("/search");
+  const reopened = await context.newPage(); // No opener: a fresh sessionStorage with the same browser-local resume data.
+  await reopened.goto("/");
+  await expect(reopened.locator("#global-search")).toHaveValue(
+    "cooling_state_to_pwm",
+  );
+  await expect(
+    reopened.getByRole("combobox", { name: "搜索内容类型" }),
+  ).toHaveValue("symbols");
+  await expect(
+    reopened
+      .getByRole("region", { name: "上下文会话", exact: true })
+      .getByRole("textbox", { name: "知识库提问" }),
+  ).toHaveValue("重开浏览器标签仍要保留这条问题草稿");
+  await reopened.goto(`/knowledge?snapshot=${snapshotId}&article=${note.id}`);
+  await expect(reopened.locator(".knowledge-article > h2")).toHaveText(
+    note.title,
+  );
+  await expect(reopened.locator(".note-draft-notice")).toContainText(
+    "跨页面未保存草稿",
+  );
+  await reopened
+    .getByRole("button", { name: "关闭全局会话", exact: true })
+    .click();
+  await reopened.getByRole("button", { name: "继续编辑", exact: true }).click();
+  await expect(reopened.getByRole("textbox", { name: "笔记正文" })).toHaveValue(
+    "保存到浏览器，尚未发布到服务器。",
+  );
+  await reopened
+    .getByRole("button", { name: "关闭笔记编辑", exact: true })
+    .click();
+  await expect(reopened.locator(".knowledge-article > h2")).toHaveText(
+    note.title,
+  );
+  await reopened
+    .getByRole("button", { name: "项目与设置", exact: true })
+    .click();
+  await expect(
+    reopened.getByRole("heading", { name: "此浏览器的阅读工作区" }),
+  ).toBeVisible();
+  await reopened.close();
+});
+
+test("inbox highlights failures, opens merge drafts and makes update impacts navigable", async ({
+  page,
+  request,
+}, testInfo) => {
+  const { Store, hash, id, now } = await import("../../server/store.ts");
+  const { Knowledge } = await import("../../server/knowledge.ts");
+  const { join } = await import("node:path");
+  const boot = await (await request.get("/api/bootstrap")).json(),
+    repo = boot.repos[0];
+  const snapshotData = await (
+      await request.get(`/api/snapshots/${repo.currentSnapshot}`)
+    ).json(),
+    snapshot = snapshotData.snapshot;
+  const store = new Store(
+    join(testInfo.config.metadata.testData, "knowledge.sqlite"),
+  );
+  const conversation = {
+    id: id(),
+    repoId: repo.id,
+    snapshotId: snapshot.id,
+    todoId: null,
+    sessionId: "fixture",
+    createdAt: now(),
+    messages: [
+      { id: id(), role: "user", text: "验证条件是否完整？", createdAt: now() },
+      {
+        id: id(),
+        role: "assistant",
+        text: "还需验证异常输入和实际温升。",
+        createdAt: now(),
+      },
+    ],
+  };
+  const proposal = {
+    id: id(),
+    repoId: repo.id,
+    snapshotId: snapshot.id,
+    conversationId: conversation.id,
+    messageIds: conversation.messages.map((m) => m.id),
+    sourceDigest: hash(JSON.stringify(conversation.messages)),
+    contextHash: new Knowledge(store).fingerprint(snapshot),
+    targetArticleId: null,
+    targetSeriesId: null,
+    title: "收件箱合并草稿验收",
+    summary: "待核对验证条件",
+    content: "还需进行硬件温升验证。",
+    references: [],
+    rationale: "需要用户审阅后发布",
+    changes: ["列出验证条件"],
+    conflicts: [],
+    status: "draft",
+    sessionId: "fixture",
+    createdAt: now(),
+  };
+  const failed = {
+    id: id(),
+    repoId: repo.id,
+    kind: "sync",
+    title: "上游连接中断验收",
+    status: "failed",
+    createdAt: now(),
+    endedAt: now(),
+    events: [],
+    error: "无法读取上游，原快照保留",
+    result: null,
+  };
+  const symbol = snapshotData.symbols.find(
+    (s: any) => s.name === "demo_fan_set_cur_state",
+  );
+  const update = {
+    id: id(),
+    repoId: repo.id,
+    snapshotId: snapshot.id,
+    previousId: snapshot.id,
+    kind: "source",
+    title: "关注函数变化验收",
+    createdAt: now(),
+    changes: [{ path: symbol.path, kind: "modified" }],
+    impacts: [
+      {
+        target: {
+          kind: "symbol",
+          snapshotId: snapshot.id,
+          symbolId: symbol.id,
+        },
+        title: symbol.name,
+        reasons: ["函数边界行为变化，需要重新核对原结论。"],
+        followed: true,
+      },
+    ],
+  };
+  store.put("conversation", conversation);
+  store.put("knowledge-proposal", proposal);
+  store.put("job", failed);
+  store.put("workspace-update", update);
+  // An old actionable item remains accessible after falling outside the recent 50 summaries.
+  for (let i = 0; i < 51; i++) store.put("workspace-update", { ...update, id: id(), title: `近期空摘要 ${i}`, impacts: [] });
+  store.db.close();
+  await page.goto(`/inbox?repo=${repo.id}&snapshot=${snapshot.id}`);
+  await expect(page.locator(".inbox-card").first()).toContainText(failed.title);
+  await page
+    .locator(".inbox-card.proposal")
+    .filter({ hasText: proposal.title })
+    .getByRole("button", { name: "查看处理" })
+    .click();
+  const archive = page.getByRole("dialog", { name: "将对话沉淀为知识" });
+  await expect(archive).toBeVisible();
+  await expect(archive.locator(".archive-decision")).toContainText(
+    proposal.rationale,
+  );
+  await archive.getByRole("button", { name: "关闭知识沉淀" }).click();
+  await page
+    .locator(".inbox-card.update")
+    .filter({ hasText: update.title })
+    .getByRole("button", { name: "查看处理" })
+    .click();
+  await expect(
+    page.getByRole("region", { name: "更新影响摘要" }),
+  ).toContainText("函数边界行为变化");
+  await page.getByRole("button", { name: "重看结论" }).click();
+  await expect(page.locator(".inspector .symbol-name")).toHaveText(symbol.name);
+  await page
+    .getByRole("button", { name: "打开关联与复核", exact: true })
+    .click();
+  await expect(page.getByRole("region", { name: "更新记录" })).toContainText(
+    update.title,
+  );
+  await page.screenshot({
+    path: "test-results/related-updates.png",
+    fullPage: true,
+  });
+});
+
+test("real repository guide separates sync, index, semantics, analysis and knowledge", async ({
+  page,
+  request,
+}) => {
+  const boot = await (await request.get("/api/bootstrap")).json(),
+    source = boot.repos[0].source;
+  const created = await (
+    await request.post("/api/repos", {
+      data: {
+        name: "真实接入阶段验收",
+        source,
+        ref: "main",
+        scopes: ["drivers/thermal", "include/linux"],
+        dailySync: false,
+        autoAnalyze: false,
+      },
+    })
+  ).json();
+  await expect
+    .poll(
+      async () =>
+        (await (await request.get(`/api/repos/${created.repo.id}`)).json()).repo
+          .currentSnapshot,
+    )
+    .not.toBeNull();
+  await page.goto(`/settings?repo=${created.repo.id}`);
+  const guide = page.getByRole("region", { name: "仓库接入进度" });
+  await expect(guide).toBeVisible();
+  await expect(guide.locator(".onboarding-step.ready")).toHaveCount(2);
+  await expect(guide.locator(".onboarding-step.pending")).toHaveCount(3);
+  await expect(guide).toContainText("0/4 篇主题文章");
+  await expect(guide).toContainText("需要此提交的编译命令");
+  await guide
+    .getByRole("button", { name: "导入编译命令", exact: true })
+    .click();
+  await expect(page.getByRole("dialog")).toContainText("compile_commands.json");
+  await page.getByRole("button", { name: "关闭弹窗", exact: true }).click();
+  await page.setViewportSize({ width: 850, height: 900 });
+  await page.getByRole("button", { name: "折叠侧栏", exact: true }).click();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(850);
+  await page.screenshot({
+    path: "test-results/repository-onboarding.png",
+    fullPage: true,
+  });
+});
