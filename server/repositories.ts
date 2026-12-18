@@ -5,16 +5,31 @@ import {
   lstat,
   realpath,
   rm,
+  cp,
 } from "node:fs/promises";
 import { resolve, join, relative, isAbsolute, dirname } from "node:path";
 import { homedir } from "node:os";
 import { Store, id, now, hash } from "./store.ts";
 import { command } from "./process.ts";
+import {
+  existingRoot,
+  materialize,
+  normalizeProjects,
+  syncRepo,
+  workspaceRoot,
+} from "./repo-sync.ts";
 import { indexCode, sourceMarkers } from "./indexer.ts";
 import { demoFiles, demoSummaries } from "./demo.ts";
 import { Jobs } from "./jobs.ts";
 import { ClangdClient } from "./clangd.ts";
-import type { Repo, Snapshot, FileRecord, Todo, Patch } from "./types.ts";
+import type {
+  Repo,
+  Snapshot,
+  FileRecord,
+  Todo,
+  Patch,
+  ProjectScope,
+} from "./types.ts";
 
 export function safePath(path: string) {
   if (
@@ -22,7 +37,9 @@ export function safePath(path: string) {
     path.includes("\0") ||
     path.includes("\\") ||
     isAbsolute(path) ||
-    path.split("/").some((p) => p === ".." || p === ".git" || p === "")
+    path
+      .split("/")
+      .some((p) => [".", "..", ".git", ".repo", ""].includes(p.toLowerCase()))
   )
     throw new Error("不允许的源码路径");
   return path;
@@ -58,6 +75,10 @@ export class Repositories {
   }
   async create(
     input: {
+      kind?: Repo["kind"];
+      repoMode?: Repo["repoMode"];
+      projects?: ProjectScope[];
+      manifest?: string;
       name: string;
       source: string;
       ref: string;
@@ -67,7 +88,21 @@ export class Repositories {
     },
     demo = false,
   ) {
-    const source = input.source.replace(/^~(?=\/)/, homedir());
+    const multi = input.kind === "repo";
+    const repoMode = input.repoMode ?? "manifest";
+    const existing = multi && repoMode === "workspace";
+    let source = input.source.replace(/^~(?=\/)/, homedir());
+    if (existing) {
+      source = await existingRoot(source);
+      if (
+        this.store
+          .all<Repo>("repo")
+          .some(
+            (r) => r.kind === "repo" && workspaceRoot(this.data, r) === source,
+          )
+      )
+        throw new Error("此 Repo 工作区已接入，请在已有工程设置中调整关注目录");
+    }
     if (
       !(
         isAbsolute(source) ||
@@ -87,17 +122,26 @@ export class Repositories {
     }
     if (input.ref.startsWith("-") || !/^[\w./~-]+$/.test(input.ref))
       throw new Error("分支或 ref 格式不正确");
-    const scopes = [
+    const focus = multi ? normalizeProjects(input.projects ?? []) : undefined;
+    const manifest =
+      multi && !existing
+        ? safePath(input.manifest ?? "default.xml")
+        : undefined;
+    if (manifest && (!manifest.endsWith(".xml") || manifest.startsWith("-")))
+      throw new Error("请指定有效的 manifest XML 相对路径");
+    const scopes = focus?.scopes ?? [
       ...new Set(
         input.scopes.map((s) => safePath(s.trim().replace(/\/$/, ""))),
       ),
     ];
     if (!scopes.length) throw new Error("至少需要一个分析路径");
     const repo: Repo = {
+      kind: multi ? "repo" : "git",
+      ...(multi ? { repoMode, manifest, projects: focus!.projects } : {}),
       id: id(),
       name: input.name,
       source,
-      ref: input.ref,
+      ref: existing ? "manifest" : input.ref,
       scopes,
       currentSnapshot: null,
       dailySync: input.dailySync,
@@ -108,6 +152,12 @@ export class Repositories {
     };
     this.store.put("repo", repo);
     return repo;
+  }
+  changeProjects(repo: Repo, projects: ProjectScope[]) {
+    if (repo.kind !== "repo") throw new Error("仅 Repo 工程支持分子仓关注");
+    if (this.locks.has(repo.id))
+      throw new Error("同步中，请在同步完成后修改关注范围");
+    return this.store.put("repo", { ...repo, ...normalizeProjects(projects) });
   }
   async seed() {
     if (
@@ -127,21 +177,21 @@ export class Repositories {
       "-C",
       fixture,
       "-c",
-      "user.name=Cooldevice Fixture",
+      "user.name=Codebase Fixture",
       "-c",
       "user.email=fixture@localhost",
       "-c",
       "commit.gpgsign=false",
       "commit",
       "-m",
-      "Add explicitly labelled cooling-device teaching fixture",
+      "Add explicitly labelled quota-device teaching fixture",
     ]);
     const repo = await this.create(
       {
-        name: "cooling-device / 示例",
+        name: "quota-service / 示例",
         source: fixture,
         ref: "main",
-        scopes: ["drivers/thermal", "include/linux", "Documentation/thermal"],
+        scopes: ["src/quota", "include/core", "docs/quota"],
         dailySync: false,
         autoAnalyze: false,
       },
@@ -160,11 +210,18 @@ export class Repositories {
     return this.jobs.start(
       repoId,
       "sync",
-      mode === "full" ? "全量重建代码索引" : "同步主线与增量索引",
+      this.store.repo(repoId)?.kind === "repo"
+        ? `Repo 全工程同步 · ${mode === "full" ? "重建关注范围索引" : "增量索引关注目录"}`
+        : mode === "full"
+          ? "全量重建代码索引"
+          : "同步主线与增量索引",
       async (_job, log, signal) => {
         try {
           const result = await this.sync(repoId, mode, log, signal);
-          if (!signal.aborted) {
+          if (
+            !signal.aborted &&
+            !(result.unchanged && result.snapshot.repoSync)
+          ) {
             const message = after?.(result.snapshot);
             if (message) log(message);
           }
@@ -187,6 +244,8 @@ export class Repositories {
       if (signal.aborted) throw new Error("同步已取消");
     };
     check();
+    if (repo.kind === "repo")
+      return this.syncWorkspace(repo, mode, log, signal);
     await mkdir(join(this.data, "repos"), { recursive: true });
     await mkdir(join(this.data, "snapshots"), { recursive: true });
     const mirror = this.mirror(repo.id);
@@ -273,7 +332,7 @@ export class Repositories {
       } else added = files.length;
       const selected = files.filter((path) => inScope(path, repo.scopes));
       if (selected.length > 5000)
-        throw new Error("分析范围超过 5000 个文件，请缩小驱动及关联路径");
+        throw new Error("分析范围超过 5000 个文件，请缩小关注目录");
       const records: FileRecord[] = [];
       let total = 0;
       for (const path of selected) {
@@ -336,7 +395,7 @@ export class Repositories {
       if (repo.demo) {
         await this.writeDemoCompilation(snapshot);
         snapshot.compileDb = true;
-        snapshot.buildLabel = "教学样例 · host C · 非内核配置";
+        snapshot.buildLabel = "教学样例 · host C · 本地构建";
       }
       check();
       this.store.publish(repo, snapshot, records, symbols, edges);
@@ -361,6 +420,95 @@ export class Repositories {
         ]).catch(() => {});
         await rm(this.build(snapshotId), { recursive: true, force: true });
       }
+    }
+  }
+  private async syncWorkspace(
+    repo: Repo,
+    mode: "incremental" | "full",
+    log: (s: string) => void,
+    signal: AbortSignal,
+  ) {
+    const { sync, files, digest } = await syncRepo(
+      this.data,
+      repo,
+      log,
+      signal,
+    );
+    if (sync.digest !== repo.lastSync?.digest) {
+      for (const [key, client] of this.clangds) {
+        if (this.store.snapshot(key)?.repoId === repo.id) {
+          client.close();
+          this.clangds.delete(key);
+        }
+      }
+    }
+    const previous = repo.currentSnapshot
+      ? this.store.snapshot(repo.currentSnapshot)
+      : undefined;
+    signal.throwIfAborted();
+    if (mode === "incremental" && previous?.commit === digest) {
+      this.store.put("repo", { ...this.store.repo(repo.id)!, lastSync: sync });
+      log("完整工作区已更新，关注目录内容未变；复用知识快照");
+      return { snapshot: previous, unchanged: true };
+    }
+    const key = id(),
+      root = this.root(key);
+    let published = false;
+    try {
+      const records = await materialize(root, files, signal);
+      const before = new Map(
+        (previous
+          ? (this.store.db
+              .prepare("SELECT path,hash FROM files WHERE snapshot=?")
+              .all(previous.id) as { path: string; hash: string }[])
+          : []
+        ).map((f) => [f.path, f.hash]),
+      );
+      const added = records.filter((f) => !before.has(f.path)).length;
+      const modified = records.filter(
+        (f) => before.has(f.path) && before.get(f.path) !== f.hash,
+      ).length;
+      const { symbols, edges } = indexCode(
+        records,
+        previous ? this.store.symbols(previous.id) : [],
+      );
+      if (previous?.compileDb)
+        for (const symbol of symbols)
+          if (symbol.origin === "dsh") symbol.analysisStatus = "stale";
+      const snapshot: Snapshot = {
+        id: key,
+        repoId: repo.id,
+        repoSync: sync,
+        scopes: repo.scopes,
+        commit: digest,
+        previousId: previous?.id ?? null,
+        createdAt: now(),
+        mode,
+        message: `Repo · ${sync.projects.length} 个关注子仓 · ${repo.scopes.length} 个目录`,
+        files: records.map((f) => f.path),
+        indexedFiles: records.length,
+        added,
+        modified,
+        deleted: before.size + added - records.length,
+        compileDb: false,
+        indexKind: "lexical",
+        buildLabel: "未绑定构建配置 · 文本索引",
+      };
+      signal.throwIfAborted();
+      this.store.publish(repo, snapshot, records, symbols, edges);
+      published = true;
+      this.scanMarkers(snapshot, records);
+      log(
+        `关注范围已发布：${records.length} 个文本文件，跳过 ${files.length - records.length} 个二进制或超限文件`,
+      );
+      return {
+        snapshot,
+        unchanged: false,
+        staleSymbols: symbols.filter((s) => s.analysisStatus !== "fresh")
+          .length,
+      };
+    } finally {
+      if (!published) await rm(root, { recursive: true, force: true });
     }
   }
   scanMarkers(snapshot: Snapshot, records: FileRecord[]) {
@@ -450,8 +598,17 @@ export class Repositories {
       throw new Error("编译数据库的源码根目录必须是绝对路径");
     const sourceRoot = resolve(input.sourceRoot),
       root = this.root(snapshot.id);
-    const remap = (text: string) =>
-      text.replaceAll(sourceRoot + "/", root + "/");
+    const remap = (text: string) => {
+      if (!snapshot.repoSync)
+        return text.replaceAll(sourceRoot + "/", root + "/");
+      // Keep includes, generated files and working directories in the complete build tree.
+      const mapped = text.replaceAll(
+        sourceRoot + "/",
+        snapshot.repoSync.root + "/",
+      );
+      return text === sourceRoot ? snapshot.repoSync.root : mapped;
+    };
+    const indexedPaths = new Set(snapshot.files);
     const entries = input.database.flatMap((entry: any) => {
       if (
         !entry ||
@@ -461,11 +618,7 @@ export class Repositories {
         throw new Error("编译数据库缺少 file / directory");
       const absFile = resolve(entry.directory, entry.file),
         path = relative(sourceRoot, absFile);
-      if (
-        path.startsWith("..") ||
-        isAbsolute(path) ||
-        !snapshot.files.includes(path)
-      )
+      if (path.startsWith("..") || isAbsolute(path) || !indexedPaths.has(path))
         return [];
       if (!Array.isArray(entry.arguments) && typeof entry.command !== "string")
         throw new Error("编译记录须含 arguments 或 command");
@@ -474,15 +627,36 @@ export class Repositories {
         !entry.arguments.every((arg: unknown) => typeof arg === "string")
       )
         throw new Error("arguments 必须为字符串数组");
+      const file = join(root, path);
+      const mappedCommand = (text: string) => {
+        if (!snapshot.repoSync) return remap(text);
+        // Rewrite only a complete source token; never execute the supplied command.
+        const source = entry.file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const token = new RegExp(`(^|[\\s'"])${source}(?=[\\s'"]|$)`, "g");
+        return remap(text)
+          .replaceAll(join(snapshot.repoSync.root, path), () => file)
+          .replace(
+            token,
+            (_, before) =>
+              before + (before.trim() ? file : JSON.stringify(file)),
+          );
+      };
       return [
         {
-          file: join(root, path),
-          directory: remap(
-            entry.directory === sourceRoot ? root : entry.directory,
-          ),
+          file,
+          directory:
+            !snapshot.repoSync && entry.directory === sourceRoot
+              ? root
+              : remap(entry.directory),
           ...(entry.arguments
-            ? { arguments: entry.arguments.map(remap) }
-            : { command: remap(entry.command) }),
+            ? {
+                arguments: entry.arguments.map((arg: string) =>
+                  snapshot.repoSync && (arg === absFile || arg === entry.file)
+                    ? file
+                    : remap(arg),
+                ),
+              }
+            : { command: mappedCommand(entry.command) }),
         },
       ];
     });
@@ -529,6 +703,8 @@ export class Repositories {
     await mkdir(dirname(root), { recursive: true });
     let valid = false,
       validation = "";
+    let projectPath: string | undefined,
+      baseCommit = snapshot.commit;
     try {
       if (!diff.trim() || !diff.includes("@@"))
         throw new Error("未检测到有效的统一 diff");
@@ -544,40 +720,84 @@ export class Repositories {
       if (!paths.length) throw new Error("diff 未包含标准文件头");
       for (const path of paths) {
         safePath(path);
-        if (!inScope(path, repo.scopes))
+        if (!inScope(path, snapshot.scopes ?? repo.scopes))
           throw new Error(`补丁路径超出配置的分析范围：${path}`);
       }
-      await command("git", [
-        "--git-dir",
-        this.mirror(repo.id),
-        "worktree",
-        "add",
-        "--detach",
-        root,
-        snapshot.commit,
-      ]);
+      if (snapshot.repoSync) {
+        const project = snapshot.repoSync.projects.find((p) =>
+          paths.every((path) =>
+            inScope(
+              path,
+              p.directories.map((dir) => join(p.path, dir)),
+            ),
+          ),
+        );
+        if (!project)
+          throw new Error("一份补丁只能修改一个关注子仓，请分仓生成");
+        projectPath = project.path;
+        baseCommit = project.commit;
+        await cp(this.root(snapshot.id), root, { recursive: true });
+        await command("git", ["init", "-q", root]);
+        await command("git", [
+          "-C",
+          root,
+          "-c",
+          "core.autocrlf=false",
+          "add",
+          "-f",
+          "--",
+          ".",
+        ]);
+        const parsed = await command(
+          "git",
+          ["-C", root, "apply", "--numstat", "-z", "-"],
+          { input: diff },
+        );
+        const targets = parsed
+          .split("\0")
+          .filter(Boolean)
+          .map((s) => s.split("\t").slice(2).join("\t"));
+        if (
+          !targets.length ||
+          targets.some((t) => !paths.includes(t)) ||
+          /^(?:rename|copy) (?:from|to) |^(?:old|new) mode /m.test(diff)
+        )
+          throw new Error("补丁实际目标与关注文件不一致，请只生成普通文本修改");
+      } else
+        await command("git", [
+          "--git-dir",
+          this.mirror(repo.id),
+          "worktree",
+          "add",
+          "--detach",
+          root,
+          snapshot.commit,
+        ]);
       await command("git", ["-C", root, "apply", "--check", "--index", "-"], {
         input: diff,
       });
       valid = true;
-      validation = `git apply --check --index 通过；基线 ${snapshot.commit.slice(0, 12)}。尚未编译或在硬件验证。`;
+      validation = `git apply --check --index 通过；基线 ${baseCommit.slice(0, 12)}。${projectPath ? `在子仓 ${projectPath} 使用 git apply -p${projectPath === "." ? 1 : projectPath.split("/").length + 1}。` : ""}尚未编译或运行验证。`;
     } catch (e) {
       validation = (e as Error).message;
     } finally {
-      await command("git", [
-        "--git-dir",
-        this.mirror(repo.id),
-        "worktree",
-        "remove",
-        "--force",
-        root,
-      ]).catch(() => {});
+      if (snapshot.repoSync) await rm(root, { recursive: true, force: true });
+      else
+        await command("git", [
+          "--git-dir",
+          this.mirror(repo.id),
+          "worktree",
+          "remove",
+          "--force",
+          root,
+        ]).catch(() => {});
     }
     const patch: Patch = {
       id: patchId,
       todoId: todo.id,
       snapshotId: snapshot.id,
-      baseCommit: snapshot.commit,
+      baseCommit,
+      projectPath,
       revision: (this.store.patches(todo.id)[0]?.revision ?? 0) + 1,
       diff,
       valid,

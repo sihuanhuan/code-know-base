@@ -1,4 +1,24 @@
+export interface ProjectScope {
+  path: string;
+  directories: string[];
+}
+export interface ProjectRevision extends ProjectScope {
+  name: string;
+  commit: string;
+}
+export interface RepoSync {
+  root: string;
+  digest: string;
+  count: number;
+  syncedAt: string;
+  projects: ProjectRevision[];
+}
 export interface Repo {
+  kind?: "git" | "repo";
+  repoMode?: "workspace" | "manifest";
+  manifest?: string;
+  projects?: ProjectScope[];
+  lastSync?: RepoSync;
   id: string;
   name: string;
   source: string;
@@ -12,8 +32,11 @@ export interface Repo {
   createdAt: string;
 }
 export interface Snapshot {
+  repoSync?: RepoSync;
+  scopes?: string[];
   id: string;
   repoId: string;
+  // Git SHA for single Git; scoped content digest for Repo (SHAs in repoSync.projects).
   commit: string;
   previousId: string | null;
   createdAt: string;
@@ -250,6 +273,7 @@ export interface Conversation {
   context?: ChatAttachment[];
 }
 export interface Patch {
+  projectPath?: string;
   id: string;
   todoId: string;
   snapshotId: string;

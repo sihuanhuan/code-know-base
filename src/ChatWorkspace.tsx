@@ -447,7 +447,7 @@ export default function ChatWorkspace({
               <span className="welcome-icon">
                 <Sparkles size={27} />
               </span>
-              <h2>从一个问题，开始理解驱动。</h2>
+              <h2>从一个问题，开始理解工程。</h2>
               <p>
                 结合主题知识、函数分析与源码证据回答，
                 <br />
@@ -455,8 +455,8 @@ export default function ChatWorkspace({
               </p>
               <div className="chat-suggestions">
                 {[
-                  "这个驱动的核心职责和生命周期是什么？",
-                  "梳理 cooling state 的更新链路与关键回调。",
+                  "这个工程由哪些模块组成，各自负责什么？",
+                  "梳理核心数据的更新链路与关键调用。",
                   "有哪些边界条件、并发约束和待验证问题？",
                   "总结知识库中已经沉淀的结论和未知项。",
                 ].map((q, i) => (
@@ -469,7 +469,7 @@ export default function ChatWorkspace({
               </div>
               {repo.demo && (
                 <span className="chat-demo-note">
-                  当前为教学样例，回答不代表 Linux 上游实现。
+                  当前为教学样例，回答不代表 生产环境实现。
                 </span>
               )}
             </div>

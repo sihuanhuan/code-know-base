@@ -1,4 +1,9 @@
 import { test, expect } from "@playwright/test";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { command } from "../../server/process.ts";
+import { prepareRepoCli, repoFixture } from "../repo-fixture.ts";
 test("source browser, folder search, TODO editing and settings are usable", async ({
   page,
 }) => {
@@ -10,14 +15,14 @@ test("source browser, folder search, TODO editing and settings are usable", asyn
     timeout: 25000,
   });
   await expect(page.locator(".inspector .symbol-name")).toContainText(
-    "demo_fan_set_cur_state",
+    "demo_quota_set_cur_state",
   );
   await expect(page.locator(".ai-inline-hint").first()).toBeVisible();
   await page.screenshot({ path: "test-results/workbench.png", fullPage: true });
   await page
     .getByRole("button", { name: "搜索知识与代码", exact: true })
     .click();
-  await page.locator("#global-search").fill("cooling_state_to_pwm");
+  await page.locator("#global-search").fill("quota_state_to_bytes");
   await page.getByRole("button", { name: "搜索", exact: true }).click();
   await expect(page.locator(".search-result").first()).toBeVisible();
   await page.locator(".search-result").first().click();
@@ -58,14 +63,14 @@ test("permalinks, F12 semantic navigation and function hover preserve the snapsh
   const boot = await (await request.get("/api/bootstrap")).json();
   const snapshotId = boot.repos[0].currentSnapshot;
   await page.goto(
-    `/code?snapshot=${snapshotId}&path=drivers%2Fthermal%2Fthermal_core_demo.c&line=14`,
+    `/code?snapshot=${snapshotId}&path=src%2Fquota%2Fquota_service.c&line=14`,
   );
-  await expect(page.locator(".file-tab")).toContainText("thermal_core_demo.c");
+  await expect(page.locator(".file-tab")).toContainText("quota_service.c");
   await expect(page.locator(".view-lines")).toBeVisible();
-  await page.locator(".tree-row").filter({ hasText: "demo_cooling.c" }).click();
-  await expect(page.locator(".file-tab")).toContainText("demo_cooling.c");
+  await page.locator(".tree-row").filter({ hasText: "demo_quota.c" }).click();
+  await expect(page.locator(".file-tab")).toContainText("demo_quota.c");
   await expect(page.locator(".view-lines")).toContainText(
-    "demo_fan_get_max_state",
+    "demo_quota_get_max_state",
   );
   await page.evaluate(async () => {
     const resource = performance
@@ -78,16 +83,16 @@ test("permalinks, F12 semantic navigation and function hover preserve the snapsh
     const lines: string[] = model.getLinesContent();
     const line =
       lines.findIndex((s) =>
-        s.includes("ctx->pwm_duty = cooling_state_to_pwm"),
+        s.includes("ctx->allocated_bytes = quota_state_to_bytes"),
       ) + 1;
-    const column = lines[line - 1].indexOf("cooling_state_to_pwm") + 4;
+    const column = lines[line - 1].indexOf("quota_state_to_bytes") + 4;
     instance.setPosition({ lineNumber: line, column });
     instance.revealLineInCenter(line);
     instance.focus();
   });
   await page.keyboard.press("F12");
   await expect(page.locator(".inspector .symbol-name")).toHaveText(
-    "cooling_state_to_pwm",
+    "quota_state_to_bytes",
   );
   const point = await page.evaluate(async () => {
     const resource = performance
@@ -99,12 +104,12 @@ test("permalinks, F12 semantic navigation and function hover preserve the snapsh
     const lines: string[] = model.getLinesContent(),
       line =
         lines.findIndex((s) =>
-          s.includes("static unsigned int cooling_state_to_pwm"),
+          s.includes("static unsigned int quota_state_to_bytes"),
         ) + 1;
     instance.revealLineInCenter(line, 1);
     const position = instance.getScrolledVisiblePosition({
       lineNumber: line,
-      column: lines[line - 1].indexOf("cooling_state_to_pwm") + 4,
+      column: lines[line - 1].indexOf("quota_state_to_bytes") + 4,
     });
     const rect = instance.getDomNode().getBoundingClientRect();
     return { x: rect.x + position.left + 2, y: rect.y + position.top + 8 };
@@ -178,10 +183,10 @@ test("knowledge articles, personal note revisions and independent chat are visib
   await expect(page.locator(".topbar h1")).toHaveText("知识问答");
   await expect(page.getByRole("textbox", { name: "知识库提问" })).toBeVisible();
   await page
-    .getByRole("button", { name: "梳理 cooling state 的更新链路与关键回调。" })
+    .getByRole("button", { name: "梳理核心数据的更新链路与关键调用。" })
     .click();
   await expect(page.getByRole("textbox", { name: "知识库提问" })).toHaveValue(
-    "梳理 cooling state 的更新链路与关键回调。",
+    "梳理核心数据的更新链路与关键调用。",
   );
   await expect(
     page.getByRole("button", { name: "发送知识库问题" }),
@@ -386,7 +391,7 @@ test("topbar search groups results and closes back to the exact reading location
   const boot = await (await request.get("/api/bootstrap")).json();
   const snapshot = boot.repos[0].currentSnapshot;
   await page.goto(
-    `/code?snapshot=${snapshot}&path=drivers%2Fthermal%2Fdemo_cooling.c&line=16`,
+    `/code?snapshot=${snapshot}&path=src%2Fquota%2Fdemo_quota.c&line=16`,
   );
   await expect(page.locator(".view-lines")).toBeVisible();
   const url = page.url();
@@ -395,7 +400,7 @@ test("topbar search groups results and closes back to the exact reading location
   await expect(dialog).toBeVisible();
   await dialog
     .getByRole("textbox", { name: "全局搜索" })
-    .fill("cooling_state_to_pwm");
+    .fill("quota_state_to_bytes");
   await expect(
     dialog
       .getByRole("region", { name: "函数与符号" })
@@ -412,7 +417,7 @@ test("topbar search groups results and closes back to the exact reading location
   expect(page.url()).toBe(url);
   await page.getByRole("button", { name: "打开全局搜索", exact: true }).click();
   await expect(dialog.getByRole("textbox", { name: "全局搜索" })).toHaveValue(
-    "cooling_state_to_pwm",
+    "quota_state_to_bytes",
   );
   await dialog
     .getByRole("region", { name: "函数与符号" })
@@ -420,7 +425,7 @@ test("topbar search groups results and closes back to the exact reading location
     .click();
   await expect(dialog).not.toBeVisible();
   await expect(page.locator(".inspector .symbol-name")).toHaveText(
-    "cooling_state_to_pwm",
+    "quota_state_to_bytes",
   );
   await page.setViewportSize({ width: 1100, height: 800 });
   expect(
@@ -440,7 +445,7 @@ test("article code previews, backlinks and browser history retain the exact revi
 }) => {
   const boot = await (await request.get("/api/bootstrap")).json();
   const snapshotId = boot.repos[0].currentSnapshot;
-  const path = "drivers/thermal/demo_cooling.c";
+  const path = "src/quota/demo_quota.c";
   const sourceLink = `/code?${new URLSearchParams({ snapshot: snapshotId, path, line: "2", endLine: "4" })}`;
   const content = Array.from(
     { length: 65 },
@@ -490,7 +495,7 @@ test("article code previews, backlinks and browser history retain the exact revi
   await expect(peek).not.toBeVisible();
   await link.click();
   await peek.getByRole("button", { name: "打开完整代码" }).click();
-  await expect(page.locator(".file-tab")).toContainText("demo_cooling.c");
+  await expect(page.locator(".file-tab")).toContainText("demo_quota.c");
   await page.goBack();
   await expect(page.locator(".knowledge-article .markdown")).toContainText(
     "阅读段落 65",
@@ -640,7 +645,7 @@ test("code reading state and classified search resume while explicit links overr
 }) => {
   const boot = await (await request.get("/api/bootstrap")).json();
   const snapshotId = boot.repos[0].currentSnapshot;
-  const path = "drivers/thermal/demo_cooling.c";
+  const path = "src/quota/demo_quota.c";
   await page.goto(
     `/code?snapshot=${snapshotId}&path=${encodeURIComponent(path)}&line=2&endLine=4`,
   );
@@ -679,7 +684,7 @@ test("code reading state and classified search resume while explicit links overr
   await page
     .getByRole("button", { name: "搜索知识与代码", exact: true })
     .click();
-  await page.locator("#global-search").fill("cooling");
+  await page.locator("#global-search").fill("quota");
   await expect(page.locator(".search-result").first()).toBeVisible();
   await page
     .getByRole("region", { name: "代码内容", exact: true })
@@ -717,7 +722,7 @@ test("code reading state and classified search resume while explicit links overr
   await page
     .getByRole("button", { name: "搜索知识与代码", exact: true })
     .click();
-  await expect(page.locator("#global-search")).toHaveValue("cooling");
+  await expect(page.locator("#global-search")).toHaveValue("quota");
   await expect(page.locator(".search-result").first()).toBeVisible();
   await expect
     .poll(() => results.evaluate((el) => el.scrollTop))
@@ -765,7 +770,7 @@ test("follows, revision review, action inbox and context preview form a visible 
         snapshotId,
         title: "知识复核闭环验收",
         summary: "需要用户确认的结论",
-        content: `状态上限的结论仍需验证。\n\n[实现依据](/code?${new URLSearchParams({ snapshot: snapshotId, path: "drivers/thermal/demo_cooling.c", line: "25", endLine: "34" })})`,
+        content: `状态上限的结论仍需验证。\n\n[实现依据](/code?${new URLSearchParams({ snapshot: snapshotId, path: "src/quota/demo_quota.c", line: "25", endLine: "34" })})`,
       },
     })
   ).json();
@@ -780,7 +785,7 @@ test("follows, revision review, action inbox and context preview form a visible 
     panel.getByRole("button", { name: "已关注", exact: true }),
   ).toBeVisible();
   await expect(panel.getByRole("region", { name: "相关代码" })).toContainText(
-    "demo_cooling.c",
+    "demo_quota.c",
   );
   await panel
     .getByRole("combobox", { name: "知识复核标记" })
@@ -898,7 +903,7 @@ test("reopened browser workspace restores filters, note and chat drafts without 
   await page
     .getByRole("button", { name: "搜索知识与代码", exact: true })
     .click();
-  await page.locator("#global-search").fill("cooling_state_to_pwm");
+  await page.locator("#global-search").fill("quota_state_to_bytes");
   await page
     .getByRole("combobox", { name: "搜索内容类型" })
     .selectOption("symbols");
@@ -913,7 +918,7 @@ test("reopened browser workspace restores filters, note and chat drafts without 
   const reopened = await context.newPage(); // No opener: a fresh sessionStorage with the same browser-local resume data.
   await reopened.goto("/");
   await expect(reopened.locator("#global-search")).toHaveValue(
-    "cooling_state_to_pwm",
+    "quota_state_to_bytes",
   );
   await expect(
     reopened.getByRole("combobox", { name: "搜索内容类型" }),
@@ -1019,7 +1024,7 @@ test("inbox highlights failures, opens merge drafts and makes update impacts nav
     result: null,
   };
   const symbol = snapshotData.symbols.find(
-    (s: any) => s.name === "demo_fan_set_cur_state",
+    (s: any) => s.name === "demo_quota_set_cur_state",
   );
   const update = {
     id: id(),
@@ -1048,7 +1053,13 @@ test("inbox highlights failures, opens merge drafts and makes update impacts nav
   store.put("job", failed);
   store.put("workspace-update", update);
   // An old actionable item remains accessible after falling outside the recent 50 summaries.
-  for (let i = 0; i < 51; i++) store.put("workspace-update", { ...update, id: id(), title: `近期空摘要 ${i}`, impacts: [] });
+  for (let i = 0; i < 51; i++)
+    store.put("workspace-update", {
+      ...update,
+      id: id(),
+      title: `近期空摘要 ${i}`,
+      impacts: [],
+    });
   store.db.close();
   await page.goto(`/inbox?repo=${repo.id}&snapshot=${snapshot.id}`);
   await expect(page.locator(".inbox-card").first()).toContainText(failed.title);
@@ -1097,7 +1108,7 @@ test("real repository guide separates sync, index, semantics, analysis and knowl
         name: "真实接入阶段验收",
         source,
         ref: "main",
-        scopes: ["drivers/thermal", "include/linux"],
+        scopes: ["src/quota", "include/core"],
         dailySync: false,
         autoAnalyze: false,
       },
@@ -1116,7 +1127,7 @@ test("real repository guide separates sync, index, semantics, analysis and knowl
   await expect(guide.locator(".onboarding-step.ready")).toHaveCount(2);
   await expect(guide.locator(".onboarding-step.pending")).toHaveCount(3);
   await expect(guide).toContainText("0/4 篇主题文章");
-  await expect(guide).toContainText("需要此提交的编译命令");
+  await expect(guide).toContainText("需要此版本的编译命令");
   await guide
     .getByRole("button", { name: "导入编译命令", exact: true })
     .click();
@@ -1131,4 +1142,62 @@ test("real repository guide separates sync, index, semantics, analysis and knowl
     path: "test-results/repository-onboarding.png",
     fullPage: true,
   });
+});
+
+test("Repo connection and focus changes retain the complete build workspace", async ({
+  page,
+}) => {
+  test.skip(!process.env.REPO_BIN, "Local git-repo checkout needed");
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "repo-browser-")));
+  try {
+    const root = join(dir, "build");
+    const { manifest } = await repoFixture(dir);
+    await prepareRepoCli(root);
+    await command(
+      process.env.REPO_BIN!,
+      ["init", "-u", manifest, "-b", "main", "--no-clone-bundle"],
+      { cwd: root },
+    );
+    await page.goto("/settings");
+    const button = (name: string) =>
+      page.getByRole("button", { name, exact: true });
+    await button("连接仓库").click();
+    const dialog = page.getByRole("dialog");
+    await button("Manifest 新建").click();
+    await expect(dialog.getByLabel("清单文件")).toHaveValue("default.xml");
+    await button("现有 Repo").click();
+    await dialog.getByLabel("项目名称").fill("编译工作区");
+    await dialog.getByLabel("Repo 工程根目录").fill(root);
+    await button("添加子仓").click();
+    const paths = dialog.getByLabel("子仓检出路径"),
+      dirs = dialog.getByLabel("仓内目录");
+    await paths.first().fill("packages/api");
+    await dirs.first().fill("src");
+    await paths.last().fill("libraries/common");
+    await dirs.last().fill("include");
+    await dialog.screenshot({ path: "test-results/connection.png" });
+    await dirs.last().fill("wrong");
+    await button("连接并同步").click();
+    await expect(page.getByText("尚无可用快照")).toBeVisible({
+      timeout: 12000,
+    });
+    await button("调整关注范围").click();
+    await dirs.last().fill("include");
+    await button("保存并同步").click();
+    const details = page.locator(".repo-details");
+    await expect(details).toContainText("全部 3 个子仓", { timeout: 10000 });
+    await expect(details).toContainText("2 个子仓 · 2 个目录");
+    await expect(details).toContainText("2 个文件");
+    await expect(details).not.toContainText("tools/version.h");
+    await details.screenshot({ path: "test-results/versions.png" });
+    await button("调整关注范围").click();
+    await button("移除子仓 2").click();
+    await button("保存并同步").click();
+    await expect(details).toContainText("1 个文件", { timeout: 10000 });
+    await expect(details).toContainText("全部 3 个子仓");
+    await button("代码浏览").click();
+    await expect(page.locator(".file-tab")).toContainText("main.c");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

@@ -30,7 +30,7 @@ import type {
 } from "../server/types";
 
 const topicNames: Record<string, string> = {
-  overview: "驱动概览",
+  overview: "工程概览",
   lifecycle: "生命周期",
   "state-flow": "状态与调用链",
   risks: "风险与验证",
@@ -909,11 +909,11 @@ export default function KnowledgeView({
             <p>
               将零散函数讲解整理成持续可读的主题知识，
               <br />
-              每篇文章保留源码证据、提交版本与历史修订。
+              每篇文章保留源码证据、快照版本与历史修订。
             </p>
             <div className="knowledge-topic-grid">
               {[
-                ["01", "驱动概览", "职责、边界与构建上下文"],
+                ["01", "工程概览", "职责、边界与构建上下文"],
                 ["02", "生命周期", "初始化、注册与资源释放"],
                 ["03", "状态与调用链", "数据流转、核心回调与关联"],
                 ["04", "风险与验证", "约束、未知项与验证清单"],

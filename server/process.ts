@@ -1,5 +1,10 @@
 import { spawn } from "node:child_process";
 export async function command(
+  ...args: Parameters<typeof commandBytes>
+): Promise<string> {
+  return (await commandBytes(...args)).toString("utf8");
+}
+export async function commandBytes(
   bin: string,
   args: string[],
   options: {
@@ -10,7 +15,7 @@ export async function command(
     env?: NodeJS.ProcessEnv;
     signal?: AbortSignal;
   } = {},
-): Promise<string> {
+): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const proc = spawn(bin, args, {
       cwd: options.cwd,
@@ -19,8 +24,8 @@ export async function command(
       stdio: ["pipe", "pipe", "pipe"],
       detached: process.platform !== "win32",
     });
-    let out = "",
-      err = "",
+    const out: Buffer[] = [];
+    let err = "",
       size = 0,
       settled = false;
     const kill = () => {
@@ -49,7 +54,7 @@ export async function command(
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", abort);
       if (error) reject(error);
-      else resolve(out);
+      else resolve(Buffer.concat(out));
     }
     proc.on("error", done);
     proc.stdout.on("data", (b) => {
@@ -57,7 +62,7 @@ export async function command(
       if (size > (options.maxBytes ?? 16 * 1024 * 1024)) {
         kill();
         done(new Error("命令输出超过限制"));
-      } else out += b.toString();
+      } else out.push(b);
     });
     proc.stderr.on("data", (b) => {
       err = (err + b.toString()).slice(-5000);

@@ -17,6 +17,7 @@ import { Ai } from "./ai.ts";
 import { resolveContext, focusSchema, articleLinks } from "./context.ts";
 import { Workspace } from "./workspace.ts";
 import { workspaceRoutes } from "./workspace-api.ts";
+import { projectsSchema } from "./repo-sync.ts";
 import type {
   Repo,
   Snapshot,
@@ -185,8 +186,12 @@ export async function createApplication(
       .object({
         name: z.string().trim().min(1).max(100),
         source: z.string().trim().min(1).max(2000),
-        ref: z.string().trim().min(1).max(200),
-        scopes: z.array(z.string().min(1)).min(1).max(30),
+        kind: z.enum(["git", "repo"]).default("git"),
+        repoMode: z.enum(["workspace", "manifest"]).optional(),
+        manifest: z.string().trim().min(1).max(500).optional(),
+        projects: projectsSchema.optional(),
+        ref: z.string().trim().min(1).max(200).default("main"),
+        scopes: z.array(z.string().min(1)).max(30).default([]),
         dailySync: z.boolean().default(false),
         autoAnalyze: z.boolean().default(false),
       })
@@ -213,6 +218,13 @@ export async function createApplication(
             : null,
       }),
     );
+  });
+  app.put("/api/repos/:id/projects", (req, res) => {
+    const repo = repos.changeProjects(
+      getRepo(req.params.id),
+      projectsSchema.parse(req.body.projects),
+    );
+    res.status(202).json(repos.startSync(repo.id, "incremental", afterSync));
   });
   app.post("/api/repos/:id/sync", (req, res) => {
     const repo = getRepo(req.params.id);
@@ -717,7 +729,7 @@ export async function createApplication(
     res.setHeader("Content-Type", "text/x-diff; charset=utf-8");
     res.setHeader(
       "Content-Disposition",
-      `attachment; filename="cooldevice-${patch.baseCommit.slice(0, 8)}-v${patch.revision}.diff"`,
+      `attachment; filename="codebase-${patch.baseCommit.slice(0, 8)}-v${patch.revision}.diff"`,
     );
     res.send(patch.diff);
   });
@@ -828,7 +840,7 @@ if (
     runtime.app.use(dev.middlewares);
   }
   const server = runtime.app.listen(port, host, () =>
-    console.log(`Cooldevice running at http://${host}:${port}`),
+    console.log(`Codebase running at http://${host}:${port}`),
   );
   const stop = () => {
     runtime.close();

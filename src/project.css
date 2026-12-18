@@ -1,0 +1,99 @@
+.connection-tabs,
+.focus-heading,
+.connection-ref,
+.focus-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.connection-tabs {
+  gap: 3px;
+  background: #f3f6fa;
+  border-radius: 7px;
+  padding: 4px;
+  margin-bottom: 18px;
+}
+.connection-tabs button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: 1;
+  padding: 8px 2px;
+  font-size: 12px;
+  color: #546580;
+  border-radius: 5px;
+}
+.connection-tabs button[aria-pressed="true"] {
+  color: #2359ae;
+  background: white;
+  box-shadow: 0 1px 4px #20365020;
+}
+.sync-note {
+  margin: 0 0 16px;
+  color: #586c84;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.focus-heading {
+  justify-content: space-between;
+  color: #334865;
+  border-top: 1px solid #e7edf5;
+  padding: 12px 0;
+  font-size: 12px;
+}
+.connection-ref label,
+.focus-row label {
+  flex: 1;
+  min-width: 0;
+}
+.focus-row .icon-button {
+  margin-top: 6px;
+  flex-shrink: 0;
+}
+.focus-row .icon-button:disabled {
+  visibility: hidden;
+}
+.settings-page dd.repo-revisions {
+  display: grid;
+  gap: 7px;
+}
+.repo-revisions span {
+  margin-left: 10px;
+  color: #526782;
+}
+.scope-path {
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: #f1f6fa;
+}
+.settings-page .repo-details dd,
+.settings-page .repo-details dt {
+  font-size: 12px;
+  color: #4e617e;
+}
+.settings-page .repo-details code {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+@media (max-width: 520px) {
+  .connection-tabs button {
+    font-size: 11px;
+    min-height: 42px;
+  }
+  .connection-tabs svg {
+    display: none;
+  }
+  .focus-row {
+    flex-wrap: wrap;
+    gap: 0 6px;
+    align-items: flex-end;
+  }
+  .focus-row label:first-child {
+    flex-basis: 100%;
+  }
+  .focus-row .icon-button {
+    margin-bottom: 17px;
+  }
+}

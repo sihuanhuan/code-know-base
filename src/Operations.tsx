@@ -417,7 +417,7 @@ export function UpdateDetail({
         <span>{date(update.createdAt)}</span>
       </div>
       <p>
-        原版本结论和链接保留。以下是已索引范围的变化线索，请在新提交使用结论前复核证据；尚无完整运行时或数据流依赖闭包。
+        原版本结论和链接保留。以下是已索引范围的变化线索，请在新版本使用结论前复核证据；尚无完整运行时或数据流依赖闭包。
       </p>
       {update.changes.length > 0 && (
         <details>

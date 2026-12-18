@@ -25,7 +25,7 @@ let data: string,
   server: Server,
   base: string,
   repo: Repo;
-const path = "drivers/thermal/demo_cooling.c";
+const path = "src/quota/demo_quota.c";
 before(async () => {
   data = await mkdtemp(join(tmpdir(), "cooldevice-workspace-"));
   runtime = await createApplication(data);
@@ -77,7 +77,7 @@ test("follows are idempotent, isolated by repository, and related knowledge reta
   const snapshot = latest(),
     symbol = runtime.store
       .symbols(snapshot.id)
-      .find((s) => s.name === "demo_fan_set_cur_state")!;
+      .find((s) => s.name === "demo_quota_set_cur_state")!;
   const target: WorkspaceTarget = {
     kind: "symbol",
     snapshotId: snapshot.id,
@@ -160,7 +160,7 @@ test("real sync emits a deduplicated followed impact summary without rewriting o
     "commit.gpgsign=false",
     "commit",
     "-m",
-    "Change watched cooling conversion",
+    "Change watched quota conversion",
   ]);
   const result = await finished(
     runtime.repos.startSync(repo.id, "incremental"),
@@ -185,7 +185,7 @@ test("real sync emits a deduplicated followed impact summary without rewriting o
     update.impacts.some(
       (i) =>
         i.target.kind === "symbol" &&
-        i.title === "cooling_state_to_pwm" &&
+        i.title === "quota_state_to_bytes" &&
         /源码/.test(i.reasons.join("")),
     ),
   );
@@ -404,7 +404,7 @@ test("chat preview performs no model work, matches submitted materials, and fail
   const input = {
     repoId: repo.id,
     snapshotId: latest().id,
-    text: article.title + " cooling_state_to_pwm",
+    text: article.title + " quota_state_to_bytes",
     context: [
       {
         kind: "article",

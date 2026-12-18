@@ -226,7 +226,7 @@ export class Workspace {
         reasons: string[] = [];
       if (!current)
         reasons.push(
-          "函数在新索引中消失或身份改变；旧函数链接仍指向原提交，需要人工确认删除/移动。",
+          "函数在新索引中消失或身份改变；旧函数链接仍指向原版本，需要人工确认删除/移动。",
         );
       else if (old.hash !== current.hash)
         reasons.push("函数源码发生变化，旧功能说明和边界条件需要重新核对。");
@@ -236,7 +236,7 @@ export class Workspace {
         );
       else if (previous.compileDb && !snapshot.compileDb)
         reasons.push(
-          "新提交尚未绑定构建配置；原语义结果及配置相关结论不能直接沿用。",
+          "新版本尚未绑定构建配置；原语义结果及配置相关结论不能直接沿用。",
         );
       if (reasons.length)
         impacts.push({
@@ -255,7 +255,7 @@ export class Workspace {
         title: article.title,
         followed: follows.has(`article:${article.seriesId}`),
         reasons: [
-          `文章引用的 ${[...new Set(affected.map((r) => r.path))].slice(0, 4).join("、")} 已变化。原结论保留在 ${article.commit.slice(0, 10)}，在新提交使用前请重看证据。`,
+          `文章引用的 ${[...new Set(affected.map((r) => r.path))].slice(0, 4).join("、")} 已变化。原结论保留在 ${article.commit.slice(0, 10)}，在新版本使用前请重看证据。`,
         ],
       });
     }
@@ -765,13 +765,15 @@ export class Workspace {
       .list(repoId)
       .filter((a) => a.snapshotId === snapshot?.id && a.topic !== "note");
     const check = snapshot
-      ? this.store.get<{ id: string; fingerprint: string }>(
-          "semantic-check",
-          snapshot.id,
-        )
+      ? this.store.get<{
+          id: string;
+          fingerprint: string;
+          workspaceDigest?: string;
+        }>("semantic-check", snapshot.id)
       : undefined;
     const semantic =
       !!snapshot?.compileDb &&
+      check?.workspaceDigest === repo.lastSync?.digest &&
       check?.fingerprint === this.knowledge.fingerprint(snapshot);
     const steps: WorkspaceOverview["onboarding"]["steps"] = [
       {
@@ -779,7 +781,9 @@ export class Workspace {
         title: "源码已同步",
         status: snapshot ? "ready" : "pending",
         detail: snapshot
-          ? `固定提交 ${snapshot.commit.slice(0, 12)}`
+          ? snapshot.repoSync
+            ? `完整同步 ${snapshot.repoSync.count} 个子仓，关注 ${snapshot.repoSync.projects.length} 个`
+            : `固定提交 ${snapshot.commit.slice(0, 12)}`
           : "仓库已连接，等待首个有效快照；同步失败可在收件箱查看",
         action: "同步源码",
       },
@@ -803,8 +807,10 @@ export class Workspace {
         detail: semantic
           ? "当前构建配置已通过真实 clangd 请求；不代表已编译或语义覆盖完整"
           : snapshot?.compileDb
-            ? "已导入编译命令，尚未通过 clangd 请求验证"
-            : "需要此提交的编译命令、工具链与生成头文件；文本导航仍可使用",
+            ? check && check.workspaceDigest !== repo.lastSync?.digest
+              ? "完整工作区版本已变，请核对构建依赖并重新验证 clangd"
+              : "已导入编译命令，尚未通过 clangd 请求验证"
+            : "需要此版本的编译命令、工具链与生成头文件；文本导航仍可使用",
         action: snapshot?.compileDb ? "验证语义导航" : "导入编译命令",
       },
       {

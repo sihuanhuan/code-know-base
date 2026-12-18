@@ -41,6 +41,8 @@
 
 ## 3. 运行与配置
 
+多仓模式参见 [Repo 工程运维](REPO.md)。`server/repo-sync.ts` 负责完整同步和提取固定版本，`src/ProjectConnection.tsx` 负责接入与关注配置。外部工程需独立备份；`repo-versions/` 与托管 `workspaces/` 随数据目录备份。
+
 首次安装 `npm ci`；开发 `npm run dev`；生产 `npm run build` 后 `npm start`。Node 要求 24+，直接使用 `node:sqlite`。生产仍通过 tsx 运行服务端 TypeScript，部署不能只拷贝 `dist/`；还需要服务端、配置、package 文件及运行依赖。开发端口为 `PORT`，HMR 使用 `PORT+1`。
 
 | 配置 | 默认/意义 |
@@ -49,6 +51,7 @@
 | `COOLDEVICE_DATA` | 相对启动 cwd 的 `.cooldevice`；建议生产设置固定绝对路径 |
 | `COOLDEVICE_TOKEN` | 个人访问令牌；更换后旧浏览器 cookie 需要重新登录 |
 | `DSH_BIN` / `CLANGD_BIN` | `dsh` / `clangd`；systemd 下优先写绝对路径 |
+| `REPO_BIN` | 默认 `repo`，可指定绝对路径 |
 | `DSH_PATCH` | 仓库内 `config/dsh-headless.yml`；可设自定义绝对路径，`none` 禁用 overlay |
 | `DEEPSEEK_API_KEY` | 可选环境凭据；默认可使用同一用户在 dsh web 配置的凭据 |
 | `DSH_TIMEOUT_MS` | 每次 dsh 进程默认 `180000` 毫秒，不是整个多批任务的总时限 |
@@ -61,7 +64,7 @@
 
 SQLite 中 `records(kind,id,data)` 存元数据和修订，`files`、`symbols`、`edges` 存快照索引，`search_index` 是源码 FTS。知识文章当前经应用检索，并非全都进入同一个 FTS 表。已启用 WAL；现有 `CREATE TABLE IF NOT EXISTS` 不等于迁移框架。
 
-- **源码快照：** 固定 commit，索引与当前快照指针在一次事务中发布。失败不切走上一有效版本。源码不变，但编译配置可以显式替换并触发知识失效。
+- **源码快照：** 固定 Git commit 或 Repo 关注内容指纹和子仓 SHA，索引与当前快照指针在一次事务中发布。失败不切走上一有效版本。源码不变，但编译配置可以显式替换并触发知识失效。
 - **函数分析：** 源码与上下文指纹匹配才可复用；`missing/fresh/stale` 分别表示未分析、已索引范围一致、需要更新。批次保存，后批失败不会撤销已完成批次。
 - **文章修订：** `seriesId` 连接同一文章，`id` 指向具体修订。用户笔记不被自动主题生成覆盖，旧快照文章仍保留。
 - **合并稿：** `draft → accepted/dismissed`；草稿不能被问答当正式知识检索。接受同时保存文章与状态，检查目标修订/来源消息/上下文，保留源对话。无新增内容不制造修订。

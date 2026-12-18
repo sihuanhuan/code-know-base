@@ -134,13 +134,14 @@ export function workspaceRoutes(
   });
   app.post("/api/snapshots/:id/semantic-check", async (req, res) => {
     const snapshot = store.snapshot(req.params.id);
-    if (!snapshot?.compileDb) throw new Error("请先导入此提交的编译命令");
+    if (!snapshot?.compileDb) throw new Error("请先导入此版本的编译命令");
     const symbol = store
       .symbols(snapshot.id)
       .find((s) => s.path.endsWith(".c"));
     if (!symbol)
       throw new Error("没有可用于语义验证的已索引 C 函数，请检查分析范围");
     const fingerprint = ai.knowledge.fingerprint(snapshot);
+    const workspaceDigest = store.repo(snapshot.repoId)?.lastSync?.digest;
     const result = await repos
       .clangd(snapshot)
       .query("hover", symbol.path, symbol.line, symbol.column);
@@ -148,12 +149,16 @@ export function workspaceRoutes(
       throw new Error(
         "clangd 已响应，但此函数没有语义结果；请核对编译命令、工具链和生成头文件",
       );
-    if (fingerprint !== ai.knowledge.fingerprint(store.snapshot(snapshot.id)!))
+    if (
+      workspaceDigest !== store.repo(snapshot.repoId)?.lastSync?.digest ||
+      fingerprint !== ai.knowledge.fingerprint(store.snapshot(snapshot.id)!)
+    )
       throw new Error("验证期间构建配置改变，请重试");
     res.json(
       store.put("semantic-check", {
         id: snapshot.id,
         fingerprint,
+        workspaceDigest,
         checkedAt: new Date().toISOString(),
         path: symbol.path,
         message:

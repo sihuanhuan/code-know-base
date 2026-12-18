@@ -68,7 +68,7 @@ test("path guards and daily schedule use explicit Asia/Shanghai time", () => {
     "a\\b",
   ])
     assert.throws(() => safePath(path));
-  assert.equal(safePath("drivers/thermal/fan.c"), "drivers/thermal/fan.c");
+  assert.equal(safePath("src/quota/fan.c"), "src/quota/fan.c");
   assert.equal(
     nextDaily(new Date("2026-12-08T18:59:00Z")),
     "2026-12-08T19:00:00.000Z",
@@ -129,24 +129,19 @@ test("immutable snapshots, scoped search and API traversal guards work", async (
   const snapshot = runtime.store.snapshot(repo.currentSnapshot!)!;
   const content = await runtime.repos.readSource(
     snapshot,
-    "drivers/thermal/demo_cooling.c",
+    "src/quota/demo_quota.c",
   );
-  assert.match(content, /demo_fan_set_cur_state/);
-  const results = runtime.store.search(
-    snapshot.id,
-    "cooling_state",
-    "drivers/thermal",
-  );
+  assert.match(content, /demo_quota_set_cur_state/);
+  const results = runtime.store.search(snapshot.id, "quota_state", "src/quota");
   assert.ok(results.length);
-  assert.ok(results.every((r) => r.path.startsWith("drivers/thermal/")));
+  assert.ok(results.every((r) => r.path.startsWith("src/quota/")));
   assert.ok(
     runtime.store
-      .search(snapshot.id, "cooling_state", "Documentation")
+      .search(snapshot.id, "quota_state", "Documentation")
       .every((r) => r.path.startsWith("Documentation/")),
   );
   assert.equal(
-    runtime.store.search(snapshot.id, "cooling_state", "unindexed-folder")
-      .length,
+    runtime.store.search(snapshot.id, "quota_state", "unindexed-folder").length,
     0,
   );
   const response = await fetch(
@@ -165,13 +160,14 @@ test("immutable snapshots, scoped search and API traversal guards work", async (
 });
 test("actual clangd resolves a helper definition using the isolated compilation database", async () => {
   const snapshot = runtime.store.snapshot(repo.currentSnapshot!)!,
-    path = "drivers/thermal/demo_cooling.c";
+    path = "src/quota/demo_quota.c";
   const text = await runtime.repos.readSource(snapshot, path),
     lines = text.split("\n");
   const line =
-    lines.findIndex((l) => l.includes("ctx->pwm_duty = cooling_state_to_pwm")) +
-    1;
-  const column = lines[line - 1].indexOf("cooling_state_to_pwm") + 3;
+    lines.findIndex((l) =>
+      l.includes("ctx->allocated_bytes = quota_state_to_bytes"),
+    ) + 1;
+  const column = lines[line - 1].indexOf("quota_state_to_bytes") + 3;
   const response = await fetch(`${base}/api/snapshots/${snapshot.id}/lsp`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -204,7 +200,7 @@ test("incremental sync publishes a new snapshot, preserves old evidence and dedu
   const old = runtime.store.snapshot(repo.currentSnapshot!)!,
     todos = runtime.store.todos(repo.id);
   runtime.store.put<Todo>("todo", { ...todos[0], status: "resolved" });
-  const source = join(repo.source, "drivers/thermal/demo_cooling.c"),
+  const source = join(repo.source, "src/quota/demo_quota.c"),
     content = await readFile(source, "utf8");
   await writeFile(
     source,
@@ -239,7 +235,7 @@ test("incremental sync publishes a new snapshot, preserves old evidence and dedu
   assert.notEqual(result.snapshot.commit, old.commit);
   assert.equal(result.snapshot.modified, 1);
   assert.equal(
-    await runtime.repos.readSource(old, "drivers/thermal/demo_cooling.c"),
+    await runtime.repos.readSource(old, "src/quota/demo_quota.c"),
     content,
   );
   assert.equal(runtime.store.todos(repo.id).length, todos.length);
@@ -251,7 +247,7 @@ test("incremental sync publishes a new snapshot, preserves old evidence and dedu
   assert.equal(
     runtime.store
       .symbols(result.snapshot.id)
-      .find((s) => s.name === "demo_fan_set_cur_state")?.analysisStatus,
+      .find((s) => s.name === "demo_quota_set_cur_state")?.analysisStatus,
     "stale",
   );
   const unchanged = await runtime.repos.sync(
@@ -333,12 +329,12 @@ test("topic knowledge keeps revisions, validates evidence atomically and survive
   const snapshot = runtime.store.snapshot(
     runtime.store.repo(repo.id)!.currentSnapshot!,
   )!;
-  const path = "drivers/thermal/demo_cooling.c";
+  const path = "src/quota/demo_quota.c";
   const file = runtime.store.file(snapshot.id, path)!;
   const lines = file.content.split("\n");
   const line =
     lines.findIndex((l) =>
-      l.includes("static unsigned int cooling_state_to_pwm"),
+      l.includes("static unsigned int quota_state_to_bytes"),
     ) + 1;
   const topics = ["overview", "lifecycle", "state-flow", "risks"];
   const articles = topics.map((topic) => ({
@@ -766,7 +762,7 @@ test("context attachments resolve exact historical revisions and code ranges bef
     origin: "user",
     seriesId: first.seriesId,
   });
-  const path = "drivers/thermal/demo_cooling.c";
+  const path = "src/quota/demo_quota.c";
   const text = (await runtime.repos.readSource(snapshot, path)).split("\n");
   const focuses = [
     { kind: "article", snapshotId: snapshot.id, articleId: first.id },
@@ -856,10 +852,10 @@ test("classified lookup has independent categories and source backlinks use expl
   const snapshot = runtime.store.snapshot(
     runtime.store.repo(repo.id)!.currentSnapshot!,
   )!;
-  const path = "drivers/thermal/demo_cooling.c";
+  const path = "src/quota/demo_quota.c";
   const article = runtime.ai.knowledge.save(snapshot, {
     topic: "note",
-    title: "cooling_state_to_pwm 的阅读记录",
+    title: "quota_state_to_bytes 的阅读记录",
     summary: "精确源码引用",
     content: `[代码](/code?${new URLSearchParams({ snapshot: snapshot.id, path, line: "2", endLine: "4" })})`,
     references: [],
@@ -867,7 +863,7 @@ test("classified lookup has independent categories and source backlinks use expl
   });
   const lookup = await (
     await fetch(
-      `${base}/api/snapshots/${snapshot.id}/lookup?q=cooling_state_to_pwm&limit=1`,
+      `${base}/api/snapshots/${snapshot.id}/lookup?q=quota_state_to_bytes&limit=1`,
     )
   ).json();
   assert.deepEqual(
@@ -875,7 +871,7 @@ test("classified lookup has independent categories and source backlinks use expl
     ["knowledge", "symbols", "code", "files"],
   );
   assert.equal(lookup.groups[0].items[0].articleId, article.id);
-  assert.equal(lookup.groups[1].items[0].title, "cooling_state_to_pwm");
+  assert.equal(lookup.groups[1].items[0].title, "quota_state_to_bytes");
   assert.ok(lookup.groups[2].hasMore);
   const related = await (
     await fetch(

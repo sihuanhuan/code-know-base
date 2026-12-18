@@ -217,7 +217,7 @@ export class Knowledge {
   validateReferences(snapshot: Snapshot, references: KnowledgeReference[]) {
     const repo = this.store.repo(snapshot.repoId)!;
     for (const reference of references) {
-      const file = inScope(reference.path, repo.scopes)
+      const file = inScope(reference.path, snapshot.scopes ?? repo.scopes)
         ? this.store.file(snapshot.id, reference.path)
         : undefined;
       if (

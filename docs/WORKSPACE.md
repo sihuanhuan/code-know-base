@@ -34,7 +34,7 @@
 源码预览还可「复制 Markdown 引用」，粘贴到个人笔记中：
 
 ```text
-[核对 cooling state](/code?snapshot=<snapshot-id>&path=drivers%2Fthermal%2Fdriver.c&line=20&endLine=30)
+[核对配额换算](/code?snapshot=<snapshot-id>&path=src%2Fquota%2Fdemo_quota.c&line=20&endLine=30)
 ```
 
 复制按钮会生成可直接使用的正确格式。链接必须保留 `snapshot`；没有显式快照的文章内链接按文章自己的版本解释。不要将旧文档的行号改绑到最新代码。

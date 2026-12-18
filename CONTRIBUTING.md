@@ -1,8 +1,10 @@
 # 开发、提交与发布
 
-这是个人 Linux cooling device 代码知识工作台。进入修改前先读 [README](README.md)、[设计约束](docs/CONSTRAINTS.md)和[维护手册](docs/MAINTENANCE.md)。规划中的能力见[演进计划](docs/ROADMAP.md)，不要把规划写成已实现。
+这是个人工程代码知识工作台。进入修改前先读 [README](README.md)、[设计约束](docs/CONSTRAINTS.md)和[维护手册](docs/MAINTENANCE.md)。规划中的能力见[演进计划](docs/ROADMAP.md)，不要把规划写成已实现。
 
 ## 本地开发
+
+Repo 集成回归使用 `REPO_BIN=/path/to/git-repo/repo npm test` 和 `REPO_BIN=/path/to/git-repo/repo npm run test:browser`。指向本地官方 git-repo 源码检出中的 launcher，以便从同一检出离线准备临时工程；未设置时跳过真实 CLI 用例。详见 [Repo 接入](docs/REPO.md)。
 
 需要 Node.js 24+、Git；核心测试还需要可运行的 clangd。`npm ci` 使用已提交的 lockfile。开发命令为 `npm run dev`，网站端口默认 4310，开发 HMR 使用相邻端口 4311。
 

@@ -113,6 +113,7 @@ export class Store {
       this.put("snapshot", snapshot);
       this.put("repo", {
         ...(this.repo(repo.id) ?? repo),
+        ...(snapshot.repoSync ? { lastSync: snapshot.repoSync } : {}),
         currentSnapshot: snapshot.id,
       });
       this.db.exec("COMMIT");

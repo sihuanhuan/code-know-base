@@ -8,6 +8,13 @@ import {
   type ReactNode,
 } from "react";
 import Md from "./MarkdownView";
+import {
+  ProjectConnection,
+  FocusFields,
+  RepoDetails,
+  readConnection,
+  readProjects,
+} from "./ProjectConnection";
 import KnowledgeView from "./KnowledgeView";
 import ChatWorkspace from "./ChatWorkspace";
 import ArchiveDialog from "./ArchiveDialog";
@@ -27,7 +34,7 @@ import {
   clearReadingWorkspace,
 } from "./reading";
 import {
-  Fan,
+  Boxes,
   GitBranch,
   Search,
   Code2,
@@ -325,7 +332,7 @@ export default function App() {
         )?.[0] as Page) ?? "code",
     ),
     [filePath, setFilePath] = useState(
-      initialUrl.searchParams.get("path") || "drivers/thermal/demo_cooling.c",
+      initialUrl.searchParams.get("path") || "",
     ),
     [file, setFile] = useState<{
       content: string;
@@ -358,9 +365,9 @@ export default function App() {
     [treeTab, setTreeTab] = useStoredState("treeTab", "files"),
     [inspector, setInspector] = useStoredState("inspector", true),
     [inspectTab, setInspectTab] = useStoredState("inspectTab", "analysis");
-  const [modal, setModal] = useState<"repo" | "todo" | "compilation" | null>(
-      null,
-    ),
+  const [modal, setModal] = useState<
+      "repo" | "focus" | "todo" | "compilation" | null
+    >(null),
     [editingTodo, setEditingTodo] = useState<Todo | null>(null),
     [selectedTodoId, setSelectedTodoId] = useState(""),
     [todoFilter, setTodoFilter] = useStoredState("todoFilter", "open");
@@ -512,7 +519,7 @@ export default function App() {
   const selected =
     snapData?.symbols.find((s) => s.id === selectedId) ??
     snapData?.symbols.find(
-      (s) => s.path === filePath && s.name.includes("set_cur_state"),
+      (s) => s.path === filePath && jumpLine >= s.line && jumpLine <= s.endLine,
     ) ??
     snapData?.symbols.find((s) => s.path === filePath);
   const todo = repoData?.todos.find((t) => t.id === selectedTodoId);
@@ -629,7 +636,7 @@ export default function App() {
     }
   }, [repoData?.repo.id]);
   useEffect(() => {
-    if (!snapshotId) return;
+    if (!snapshotId || !filePath) return;
     let cancelled = false;
     setFile(null);
     void api(
@@ -946,7 +953,7 @@ export default function App() {
           placeholder={
             page === "todos"
               ? "调整修复思路、补充约束，或继续修改 diff…"
-              : "询问这个函数，或探索驱动的实现…"
+              : "询问这个函数，或探索工程实现…"
           }
           onKeyDown={(e) => {
             if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
@@ -976,9 +983,9 @@ export default function App() {
     return (
       <div className="auth-screen">
         <div className="auth-card">
-          <Fan size={32} />
-          <h2>访问 Cooldevice</h2>
-          <p>输入 Linux 主机上配置的访问令牌。</p>
+          <Boxes size={32} />
+          <h2>访问 Codebase</h2>
+          <p>输入 服务主机上配置的访问令牌。</p>
           <input
             type="password"
             value={token}
@@ -1006,10 +1013,10 @@ export default function App() {
       <header className="topbar">
         <div className="brand">
           <span className="brand-mark">
-            <Fan size={21} />
+            <Boxes size={21} />
           </span>
           <span>
-            cooldevice<span className="brand-dot">.</span>
+            codebase<span className="brand-dot">.</span>
           </span>
         </div>
         <div className="workspace-selector">
@@ -1123,7 +1130,11 @@ export default function App() {
                 }
               >
                 <RefreshCw size={14} className={syncing ? "spin" : ""} />
-                {syncing ? "同步中" : "同步主线"}
+                {syncing
+                  ? "同步中"
+                  : repo.kind === "repo"
+                    ? "同步工程"
+                    : "同步主线"}
               </Button>
             </>
           )}
@@ -1179,7 +1190,7 @@ export default function App() {
             <Code2 size={17} />
           </span>
           <div>
-            <strong>驱动知识库</strong>
+            <strong>工程知识库</strong>
             <span>代码 · 分析 · 演进</span>
           </div>
         </div>
@@ -1228,7 +1239,9 @@ export default function App() {
         <div className="baseline-info">
           <span>
             <GitBranch size={13} />
-            {repo?.ref ?? "尚未连接"}
+            {repo?.kind === "repo"
+              ? "Repo · 关注快照"
+              : (repo?.ref ?? "尚未连接")}
           </span>
           <span>
             <GitCommitHorizontal size={14} />
@@ -1241,8 +1254,8 @@ export default function App() {
           <div className="source-integrity">
             <ShieldCheck size={17} />
             <div>
-              <strong>原始代码独立保留</strong>
-              <span>AI 数据与补丁分离存储</span>
+              <strong>知识与源码分离</strong>
+              <span>补丁不自动写回工程</span>
             </div>
           </div>
           <button
@@ -1255,7 +1268,7 @@ export default function App() {
             <ChevronRight size={14} />
           </button>
           <span className="sidebar-version">
-            COOLDEVICE WORKBENCH <span>0.1</span>
+            CODEBASE WORKBENCH <span>0.1</span>
           </span>
         </div>
       </aside>
@@ -1356,7 +1369,7 @@ export default function App() {
         {(page === "inbox" || page === "activity") && repo ? null : !repo ? (
           <Empty
             title="连接你的第一个代码仓库"
-            text="选择 Linux 仓库、主线分支以及目标 cooling device 路径。"
+            text="连接 Repo 工程或 Git 仓库，选择需要分析的目录。"
           >
             <Button primary onClick={() => setModal("repo")}>
               <Plus size={14} />
@@ -1364,7 +1377,24 @@ export default function App() {
             </Button>
           </Empty>
         ) : !snapshot ? (
-          <div className="no-snapshot-guide">
+          <div className="no-snapshot-guide settings-page">
+            {repo.kind === "repo" && (
+              <section className="card">
+                <div className="card-title">
+                  <Boxes size={17} />
+                  <h3>Repo 工程</h3>
+                  <Button small onClick={() => setModal("repo")}>
+                    <Plus size={13} />
+                    连接仓库
+                  </Button>
+                </div>
+                <RepoDetails
+                  repo={repo}
+                  syncing={syncing}
+                  onEdit={() => setModal("focus")}
+                />
+              </section>
+            )}
             {workspaceData && (
               <OnboardingCard
                 data={workspaceData.onboarding}
@@ -1373,7 +1403,7 @@ export default function App() {
               />
             )}
             <Empty
-              title="正在准备代码快照"
+              title={syncing ? "正在准备代码快照" : "尚无可用快照"}
               text="首次同步完成后，代码索引与文件树会出现在这里。"
             >
               <Button onClick={() => setPage("inbox")}>
@@ -1396,7 +1426,7 @@ export default function App() {
                 <div className="context-strip">
                   <span>
                     <GitBranch size={13} />
-                    {repo.ref}
+                    {repo.kind === "repo" ? "关注快照" : repo.ref}
                     <ChevronRight size={12} />
                     <code>{snapshot.commit.slice(0, 10)}</code>
                   </span>
@@ -2179,7 +2209,7 @@ export default function App() {
                           <div className="patch-placeholder">
                             <GitCommitHorizontal size={22} />
                             <p>生成建议后，将在独立 worktree 检查 diff。</p>
-                            <span>保留每次修订、提交基线和检查结果。</span>
+                            <span>保留每次修订、版本基线和检查结果。</span>
                           </div>
                         )}
                         <div className="todo-section-title">
@@ -2222,28 +2252,38 @@ export default function App() {
                       连接仓库
                     </Button>
                   </div>
-                  <dl>
-                    <dt>仓库</dt>
-                    <dd>{repo.name}</dd>
-                    <dt>来源</dt>
-                    <dd>
-                      <code>{repo.source}</code>
-                    </dd>
-                    <dt>分支 / ref</dt>
-                    <dd>
-                      <code>{repo.ref}</code>
-                    </dd>
-                    <dt>分析范围</dt>
-                    <dd>
-                      {repo.scopes.map((p) => (
-                        <Pill key={p}>{p}</Pill>
-                      ))}
-                    </dd>
-                    <dt>数据与构建边界</dt>
-                    <dd>
-                      独立 Git 镜像、提交快照、外置知识数据；不对原始仓库写入。
-                    </dd>
-                  </dl>
+                  {repo.kind === "repo" ? (
+                    <RepoDetails
+                      repo={repo}
+                      snapshot={snapshot}
+                      syncing={syncing}
+                      onEdit={() => setModal("focus")}
+                    />
+                  ) : (
+                    <dl>
+                      <dt>仓库</dt>
+                      <dd>{repo.name}</dd>
+                      <dt>来源</dt>
+                      <dd>
+                        <code>{repo.source}</code>
+                      </dd>
+                      <dt>分支 / ref</dt>
+                      <dd>
+                        <code>{repo.ref}</code>
+                      </dd>
+                      <dt>分析范围</dt>
+                      <dd>
+                        {repo.scopes.map((p) => (
+                          <Pill key={p}>{p}</Pill>
+                        ))}
+                      </dd>
+                      <dt>数据与构建边界</dt>
+                      <dd>
+                        独立 Git
+                        镜像、提交快照、外置知识数据；不对原始仓库写入。
+                      </dd>
+                    </dl>
+                  )}
                   <div className="setting-row">
                     <div>
                       <strong>每日同步主线</strong>
@@ -2303,7 +2343,9 @@ export default function App() {
                       }
                     >
                       <RefreshCw size={13} />
-                      全量重建代码索引
+                      {repo.kind === "repo"
+                        ? "同步工程并重建关注索引"
+                        : "全量重建代码索引"}
                     </Button>
                     <Button
                       small
@@ -2374,8 +2416,9 @@ export default function App() {
                   </div>
                   <p>{snapshot.buildLabel}</p>
                   <p className="quiet">
-                    真实 Linux
-                    驱动需要与此提交一致的架构、.config、工具链和生成头文件。导入编译数据库不会自动构建内核，也不保证覆盖未启用的分支。
+                    编译数据库、工具链和生成头文件需与快照版本匹配。导入不会自动执行构建。
+                    {snapshot.repoSync &&
+                      " 仅导入关注目录内的编译单元，外部依赖来自完整工作区。"}
                   </p>
                   <Button small onClick={() => setModal("compilation")}>
                     <Plus size={13} />
@@ -2412,7 +2455,7 @@ export default function App() {
                     <h3>数据可迁移</h3>
                   </div>
                   <p className="quiet">
-                    导出包含提交信息、函数分析、候选关系、TODO
+                    导出包含版本信息、函数分析、候选关系、TODO
                     和补丁。原始代码版权和许可证沿用上游仓库。
                   </p>
                   <Button
@@ -2598,38 +2641,43 @@ export default function App() {
               <X size={18} />
             </button>
             <h2 id="workspace-modal-title">
-              {modal === "repo"
-                ? "连接代码仓库"
-                : modal === "todo"
-                  ? editingTodo
-                    ? "编辑 TODO"
-                    : "创建 TODO"
-                  : "关联编译数据库"}
+              {modal === "focus"
+                ? "调整关注范围"
+                : modal === "repo"
+                  ? "连接代码仓库"
+                  : modal === "todo"
+                    ? editingTodo
+                      ? "编辑 TODO"
+                      : "创建 TODO"
+                    : "关联编译数据库"}
             </h2>
             <p>
-              {modal === "repo"
-                ? "原始仓库保持独立，应用会创建自己的镜像与快照。"
-                : modal === "todo"
-                  ? "将问题、证据与后续对话保存在独立知识库中。"
-                  : `只关联当前提交 ${snapshot?.commit.slice(0, 12)}。请确保生成头文件和工具链在此主机可访问。`}
+              {modal === "focus"
+                ? "调整关注范围后将执行完整 repo sync，历史版本仍可查看。"
+                : modal === "repo"
+                  ? "Repo 始终同步完整工程，知识快照只保留关注目录的已提交内容。"
+                  : modal === "todo"
+                    ? "将问题、证据与后续对话保存在独立知识库中。"
+                    : `只关联当前快照 ${snapshot?.commit.slice(0, 12)}。请确保生成头文件和工具链在此主机可访问。`}
             </p>
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 const form = new FormData(e.currentTarget);
                 void run(async () => {
-                  if (modal === "repo") {
-                    const data = await post("/repos", {
-                      name: form.get("name"),
-                      source: form.get("source"),
-                      ref: form.get("ref"),
-                      scopes: String(form.get("scopes"))
-                        .split(/[\n,，]/)
-                        .map((s) => s.trim())
-                        .filter(Boolean),
-                      dailySync: form.get("daily") === "on",
-                      autoAnalyze: false,
+                  if (modal === "focus") {
+                    const job = await api<Job>(`/repos/${repoId}/projects`, {
+                      method: "PUT",
+                      body: { projects: readProjects(form) },
                     });
+                    setJobs((prev) => [
+                      job,
+                      ...prev.filter((j) => j.id !== job.id),
+                    ]);
+                    setPinnedSnapshot("");
+                    await reloadRepo();
+                  } else if (modal === "repo") {
+                    const data = await post("/repos", readConnection(form));
                     await loadBoot();
                     setRepoId(data.repo.id);
                     setJobs((prev) => [data.job, ...prev]);
@@ -2675,42 +2723,10 @@ export default function App() {
                 });
               }}
             >
-              {modal === "repo" ? (
-                <>
-                  <label>
-                    项目名称
-                    <input
-                      name="name"
-                      required
-                      placeholder="例如 Linux / pwm-fan"
-                    />
-                  </label>
-                  <label>
-                    仓库地址或本机 Git 绝对路径
-                    <input
-                      name="source"
-                      required
-                      placeholder="https://…/linux.git 或 /srv/linux"
-                    />
-                  </label>
-                  <label>
-                    主线分支 / ref
-                    <input name="ref" required defaultValue="master" />
-                  </label>
-                  <label>
-                    驱动及关联分析路径
-                    <textarea
-                      name="scopes"
-                      required
-                      defaultValue={"drivers/thermal\ninclude/linux/thermal.h"}
-                      rows={3}
-                    />
-                  </label>
-                  <label className="checkbox-label">
-                    <input type="checkbox" name="daily" />
-                    启用每日 03:00 同步（Asia/Shanghai）
-                  </label>
-                </>
+              {modal === "focus" ? (
+                <FocusFields initial={repo?.projects} />
+              ) : modal === "repo" ? (
+                <ProjectConnection />
               ) : modal === "todo" ? (
                 <>
                   <label>
@@ -2747,7 +2763,7 @@ export default function App() {
                     <div className="form-row">
                       <label>
                         关联文件（可选）
-                        <input name="path" placeholder="drivers/thermal/…" />
+                        <input name="path" placeholder="services/api/src/…" />
                       </label>
                       <label>
                         行号
@@ -2772,7 +2788,8 @@ export default function App() {
                     <input
                       name="sourceRoot"
                       required
-                      placeholder="/srv/linux"
+                      defaultValue={snapshot?.repoSync?.root}
+                      placeholder="/srv/workspace"
                     />
                   </label>
                   <label>
@@ -2780,7 +2797,7 @@ export default function App() {
                     <input
                       name="label"
                       required
-                      placeholder="arm64 / defconfig / LLVM 21"
+                      placeholder="release / arm64 / LLVM 21"
                     />
                   </label>
                 </>
@@ -2788,7 +2805,11 @@ export default function App() {
               <div className="modal-actions">
                 <Button onClick={() => setModal(null)}>取消</Button>
                 <button className="button primary" type="submit">
-                  {modal === "repo" ? "连接并创建快照" : "保存"}
+                  {modal === "repo"
+                    ? "连接并同步"
+                    : modal === "focus"
+                      ? "保存并同步"
+                      : "保存"}
                 </button>
               </div>
             </form>
