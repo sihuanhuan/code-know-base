@@ -426,8 +426,7 @@ test("chat preview performs no model work, matches submitted materials, and fail
     assert.equal(preview.status, 200, JSON.stringify(preview.data));
     assert.equal(calls, 0);
     const trace = preview.data as ContextTrace;
-    assert.equal(trace.actualInputTokens, null);
-    assert.equal(trace.actualCost, null);
+    assert.ok(!("actualCost" in trace));
     assert.ok(
       trace.materials.some(
         (m) =>
@@ -472,7 +471,7 @@ test("chat preview performs no model work, matches submitted materials, and fail
     )!;
     assert.equal(failedConversation.messages.length, 1);
     assert.ok(failedConversation.messages[0].trace?.elapsedMs !== undefined);
-    assert.equal(failedConversation.messages[0].trace?.actualCost, null);
+    assert.ok(failedConversation.messages[0].trace?.materials.length);
     assert.equal(
       (await request("/chat/preview", { ...input, patch: true })).status,
       409,
@@ -484,6 +483,42 @@ test("chat preview performs no model work, matches submitted materials, and fail
   } finally {
     runtime.ai.dsh.run = original;
   }
+});
+
+test("onboarding counts current note series separately from generated topics", () => {
+  const snapshotId = id();
+  const isolated = runtime.store.put("repo", {
+    ...repo,
+    id: id(),
+    currentSnapshot: snapshotId,
+    demo: false,
+  });
+  const snapshot = runtime.store.put("snapshot", {
+    ...latest(),
+    repoId: isolated.id,
+    id: snapshotId,
+    compileDb: false,
+  });
+  const input = {
+    topic: "note" as const,
+    origin: "user" as const,
+    title: "研读笔记",
+    summary: "研读摘要",
+    content: "第一版",
+    references: [],
+  };
+  const { seriesId } = runtime.ai.knowledge.save(snapshot, input);
+  runtime.ai.knowledge.save(snapshot, {
+    ...input,
+    seriesId,
+    content: "第二版",
+  });
+  const step = runtime.workspace
+    .overview(isolated.id)
+    .onboarding.steps.find((step) => step.key === "knowledge")!;
+  assert.equal(step.status, "partial");
+  assert.match(step.detail, /0\/4 篇主题文章 · 1 篇笔记/);
+  assert.equal(step.action, "打开知识库");
 });
 
 test("onboarding distinguishes configured compilation from verified semantics and invalidates changed contexts", async () => {

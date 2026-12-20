@@ -78,6 +78,59 @@ export function clearReadingWorkspace() {
   }
 }
 
+type ReadingPanel = "explorer" | "inspector";
+
+export function useReadingLayout(active: boolean, dialogOpen: boolean) {
+  const [explorer, setExplorer] = useStoredState("explorer", true);
+  const [inspector, setInspector] = useStoredState("inspector", true);
+  const [media] = useState(() => window.matchMedia("(max-width: 1100px)"));
+  const [narrow, setNarrow] = useState(media.matches);
+  const [focus, setFocus] = useState(false);
+  const [drawer, setDrawer] = useState<ReadingPanel | null>(null);
+  const focused = active && focus;
+  const overlay = narrow || focused;
+
+  useEffect(() => {
+    const resize = () => {
+      setNarrow(media.matches);
+      setDrawer(null);
+    };
+    media.addEventListener("change", resize);
+    return () => media.removeEventListener("change", resize);
+  }, [media]);
+
+  useEffect(() => {
+    if (!active) setFocus(false);
+    if (!active || dialogOpen) setDrawer(null);
+    if (!active || dialogOpen || (!drawer && !focused)) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (drawer) setDrawer(null);
+      else setFocus(false);
+    };
+    document.addEventListener("keydown", escape);
+    return () => document.removeEventListener("keydown", escape);
+  }, [active, dialogOpen, drawer, focused]);
+
+  // Narrow screens and focus mode share temporary drawers, never desktop preferences.
+  return {
+    focused,
+    drawer,
+    explorer: overlay ? drawer === "explorer" : explorer,
+    inspector: overlay ? drawer === "inspector" : inspector,
+    closeDrawer: () => setDrawer(null),
+    toggleFocus: () => {
+      setDrawer(null);
+      setFocus((value) => !value);
+    },
+    toggle: (panel: ReadingPanel) => {
+      if (overlay) setDrawer((open) => (open === panel ? null : panel));
+      else if (panel === "explorer") setExplorer((open) => !open);
+      else setInspector((open) => !open);
+    },
+  };
+}
+
 export function useReadingScroll(
   ref: RefObject<HTMLElement | null>,
   key: string,

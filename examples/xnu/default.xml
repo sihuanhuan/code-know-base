@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest>
+  <remote name="apple" fetch="https://github.com/apple-oss-distributions" />
+  <default remote="apple" revision="refs/heads/main" sync-c="true" sync-tags="false" />
+  <project name="xnu" path="xnu" clone-depth="1" />
+</manifest>

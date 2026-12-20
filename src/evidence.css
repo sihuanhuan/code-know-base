@@ -1,0 +1,72 @@
+.evidence-panel {
+  margin: -12px 0 16px;
+  border-bottom: 1px solid var(--line);
+  color: #65738a;
+  font-size: 11px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.evidence-panel summary,
+.evidence-actions,
+.evidence-path {
+  display: flex;
+  align-items: center;
+  gap: 5px 9px;
+  flex-wrap: wrap;
+}
+.evidence-panel summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 6px 0 10px;
+}
+.evidence-panel summary::-webkit-details-marker {
+  display: none;
+}
+.evidence-panel[open] summary svg:first-child {
+  transform: rotate(90deg);
+}
+.evidence-panel strong,
+.evidence-path code {
+  color: #394963;
+}
+.evidence-panel summary:hover strong {
+  color: var(--blue);
+}
+.evidence-actions {
+  gap: 5px 16px;
+}
+.evidence-panel > .evidence-actions {
+  justify-content: space-between;
+  padding: 0 0 9px;
+}
+.evidence-panel button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: inherit;
+  color: var(--blue);
+  padding: 2px 0;
+}
+.evidence-panel button:hover {
+  text-decoration: underline;
+}
+.evidence-panel .evidence-warning {
+  color: #a64e1f;
+}
+.evidence-row {
+  border-top: 1px solid var(--line);
+  padding: 9px 0;
+}
+.evidence-path {
+  margin-bottom: 4px;
+}
+.evidence-row pre {
+  background: #f5f7fa;
+  color: #355545;
+  margin: 5px 0;
+  padding: 6px 9px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 110px;
+  overflow: auto;
+}

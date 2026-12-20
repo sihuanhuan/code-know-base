@@ -14,12 +14,17 @@ import {
   CircleCheck,
 } from "lucide-react";
 import { api, post } from "./api";
+import { RelatedTests, type OpenTest } from "./RelatedTests";
+import TodayView, { type TodayOpen } from "./TodayView";
+import "./inbox-layout.css";
 import { useStoredState, useReadingScroll } from "./reading";
 import { useRef } from "react";
 import type {
   WorkspaceTarget,
   ObjectOverview,
   WorkspaceOverview,
+  Job,
+  Todo,
   InboxItem,
   WorkspaceUpdate,
   KnowledgeReview,
@@ -63,6 +68,7 @@ export function ObjectPanel({
   onOpen,
   onDiscuss,
   onChanged,
+  onTest,
 }: {
   repoId: string;
   target: WorkspaceTarget;
@@ -70,6 +76,7 @@ export function ObjectPanel({
   onOpen: OpenRelated;
   onDiscuss: StartDiscussion;
   onChanged: () => void;
+  onTest?: OpenTest;
 }) {
   const [data, setData] = useState<ObjectOverview | null>(null),
     [error, setError] = useState(""),
@@ -177,6 +184,14 @@ export function ObjectPanel({
             </button>
           </div>
           <div className="object-body">
+            {onTest && (
+              <RelatedTests
+                key={`${repoId}:${data.objectKey}`}
+                repoId={repoId}
+                object={data}
+                onTest={onTest}
+              />
+            )}
             {target.kind === "article" && (
               <section className="review-section" aria-label="知识复核">
                 <h4>
@@ -474,6 +489,9 @@ export function UpdateDetail({
 export function InboxView({
   repoId,
   data,
+  todos,
+  jobs,
+  onTodayOpen,
   onOpen,
   onItem,
   onChanged,
@@ -482,6 +500,9 @@ export function InboxView({
 }: {
   repoId: string;
   data: WorkspaceOverview | null;
+  todos: Todo[];
+  jobs: Job[];
+  onTodayOpen: TodayOpen;
   onOpen: OpenRelated;
   onItem: (item: InboxItem) => void;
   onChanged: () => void;
@@ -512,10 +533,8 @@ export function InboxView({
       setError(String(e));
     }
   };
-  const items =
-    data?.inbox.filter(
-      (i) => i.state === tab && (kind === "all" || i.kind === kind),
-    ) ?? [];
+  const allItems = data?.inbox.filter((i) => i.state === tab) ?? [];
+  const items = allItems.filter((i) => kind === "all" || kind === i.kind);
   const [linkedUpdate, setLinkedUpdate] = useState<WorkspaceUpdate | null>(
     null,
   );
@@ -536,11 +555,18 @@ export function InboxView({
   }, [repoId, updateId, !!data, !!recentUpdate]);
   const selectedUpdate =
     recentUpdate ?? (linkedUpdate?.id === updateId ? linkedUpdate : undefined);
+  const openItem = (item: InboxItem) => {
+    if (item.updateId) {
+      setUpdateId(item.updateId);
+      setTab("updates");
+    } else onItem(item);
+  };
   return (
     <div className="ops-workspace">
       <div className="ops-tabs" role="tablist" aria-label="收件箱范围">
         {[
           ["pending", "待处理"],
+          ["today", "今日工作台"],
           ["done", "已归档"],
           ["updates", "更新摘要"],
           ["watches", "我的关注"],
@@ -568,6 +594,20 @@ export function InboxView({
       <div className="ops-scroll" ref={scroll}>
         {!data ? (
           <p className="ops-empty">正在读取待处理事项…</p>
+        ) : tab === "today" ? (
+          <TodayView
+            repoId={repoId}
+            data={data}
+            jobs={jobs}
+            todos={todos}
+            onTodayOpen={onTodayOpen}
+            onOpen={onOpen}
+            onItem={openItem}
+            onPending={() => {
+              setKind("all");
+              setTab("pending");
+            }}
+          />
         ) : tab === "watches" ? (
           <>
             <div className="ops-section-heading">
@@ -659,22 +699,30 @@ export function InboxView({
                 <Inbox size={17} />
                 {tab === "done" ? "已归档事项" : "需要你处理"}
               </h3>
-              <select
+              <div
+                className="inbox-filter"
+                role="group"
                 aria-label="收件事项分类"
-                value={kind}
-                onChange={(e) => setKind(e.target.value)}
               >
-                <option value="all">全部分类</option>
-                {Object.entries(inboxNames).map(([key, label]) => (
-                  <option key={key} value={key}>
-                    {label}
-                  </option>
-                ))}
-              </select>
+                {Object.entries({ all: "全部分类", ...inboxNames }).map(
+                  ([key, label]) => {
+                    const count = allItems.filter(
+                      (i) => key === "all" || key === i.kind,
+                    ).length;
+                    return (
+                      <button
+                        key={key}
+                        aria-pressed={kind === key}
+                        disabled={!count && kind !== key && key !== "all"}
+                        onClick={() => setKind(key)}
+                      >
+                        {label} <span>{count}</span>
+                      </button>
+                    );
+                  },
+                )}
+              </div>
             </div>
-            <p className="inbox-notice">
-              成功日志保留在「任务记录」。归档仅表示已阅读处理，不会自动接受合并稿、关闭问题或证明结论正确。
-            </p>
             {items.map((item) => (
               <article key={item.id} className={`inbox-card ${item.kind}`}>
                 <div>
@@ -686,17 +734,13 @@ export function InboxView({
                 <div className="inbox-actions">
                   <button
                     className="button small"
-                    onClick={() => {
-                      if (item.updateId) {
-                        setUpdateId(item.updateId);
-                        setTab("updates");
-                      } else onItem(item);
-                    }}
+                    onClick={() => openItem(item)}
                   >
                     查看处理 <ArrowUpRight size={12} />
                   </button>
                   <button
                     className="button small"
+                    title="归档仅更改收件状态"
                     onClick={() => void receipt(item)}
                   >
                     {item.state === "done" ? "恢复待处理" : "归档"}
@@ -708,9 +752,21 @@ export function InboxView({
               <div className="inbox-clear">
                 <CircleCheck size={28} />
                 <h3>
-                  {tab === "done" ? "暂无已归档事项" : "当前没有待处理事项"}
+                  {kind !== "all"
+                    ? "此分类暂无事项"
+                    : tab === "done"
+                      ? "暂无已归档事项"
+                      : "当前没有待处理事项"}
                 </h3>
-                <p>后续关注变化、异常、候选问题和待审阅合并稿会出现在这里。</p>
+                {kind !== "all" ? (
+                  <button onClick={() => setKind("all")}>
+                    全部分类 <ArrowUpRight size={13} />
+                  </button>
+                ) : (
+                  <button onClick={() => setTab("today")}>
+                    打开今日工作台 <ArrowUpRight size={13} />
+                  </button>
+                )}
               </div>
             )}
           </>
@@ -724,20 +780,15 @@ export function OnboardingCard({
   data,
   busy,
   onAction,
-  compact = false,
 }: {
   data: WorkspaceOverview["onboarding"];
   busy: boolean;
   onAction: (step: OnboardingStep) => void;
-  compact?: boolean;
 }) {
-  const [expanded, setExpanded] = useState(!compact);
+  const [expanded, setExpanded] = useState(true);
   const pending = data.steps.find((s) => s.status !== "ready");
   return (
-    <section
-      className={`onboarding-card ${compact ? "compact" : ""}`}
-      aria-label="仓库接入进度"
-    >
+    <section className="onboarding-card" aria-label="仓库接入进度">
       <div className="onboarding-heading">
         <strong>
           <BookOpen size={15} />
@@ -747,11 +798,11 @@ export function OnboardingCard({
           {data.steps.filter((s) => s.status === "ready").length}/
           {data.steps.length} 个阶段就绪
         </span>
-        <button onClick={() => setExpanded((v) => !v)}>
+        <button aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
           {expanded ? "收起" : "查看阶段"}
         </button>
       </div>
-      {!compact || expanded ? (
+      {expanded ? (
         <div className="onboarding-steps">
           {data.steps.map((step) => (
             <div key={step.key} className={`onboarding-step ${step.status}`}>

@@ -1,0 +1,140 @@
+.workflow-panel {
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin-bottom: 16px;
+  padding: 14px 18px;
+  color: #516889;
+  background: #fff;
+  font-size: 11px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.workflow-panel > header,
+.workflow-main,
+.workflow-main > div,
+.workflow-confirm,
+.workflow-editor footer,
+.workflow-editor footer label,
+.workflow-presets,
+.workflow-result,
+.workflow-result button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.workflow-panel h3 {
+  color: #627ca3;
+  font-size: 12px;
+  font-weight: 500;
+  margin: 0 auto 0 0;
+}
+.workflow-panel p {
+  margin: 6px 0;
+}
+.workflow-panel > p,
+.workflow-main span,
+.workflow-result {
+  font-size: 10px;
+  color: #7489a6;
+}
+.workflow-panel > article,
+.workflow-panel > form {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+}
+.workflow-editor {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.workflow-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.workflow-fields label {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.workflow-fields label:first-child {
+  flex-grow: 2;
+}
+.workflow-editor input:not([type="checkbox"]),
+.workflow-editor select,
+.workflow-editor textarea {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  border: 1px solid #dce4ef;
+  border-radius: 5px;
+  font: inherit;
+  font-size: 12px;
+  color: #3d5475;
+  padding: 6px 8px;
+  background: white;
+}
+.workflow-editor textarea {
+  resize: vertical;
+}
+.workflow-editor footer label,
+.workflow-main > div:first-child {
+  margin-right: auto;
+}
+.workflow-main strong {
+  font-size: 12px;
+}
+.workflow-panel .workflow-controls {
+  gap: 4px;
+}
+.workflow-controls > button:not(.button) {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+}
+.workflow-controls > button:not(.button):hover {
+  background: #edf3ff;
+}
+.workflow-prompt summary {
+  cursor: pointer;
+  padding-block: 5px;
+  color: #647c9e;
+}
+.workflow-prompt p {
+  white-space: pre-wrap;
+}
+.workflow-presets button,
+.workflow-result button,
+.workflow-panel [role="alert"] button {
+  color: #386ec5;
+}
+.workflow-confirm,
+.workflow-warning {
+  font-size: 11px;
+  background: #fff9ec;
+  border-radius: 5px;
+  padding: 8px 10px;
+  color: #94641f;
+}
+.workflow-confirm {
+  margin-top: 8px;
+}
+.workflow-confirm p {
+  flex: 1 1 220px;
+}
+.workflow-panel [role="alert"] {
+  color: #b54351;
+}
+@media (max-width: 650px) {
+  .workflow-panel {
+    padding: 10px;
+  }
+  .workflow-controls .button {
+    padding: 6px;
+    gap: 4px;
+  }
+}

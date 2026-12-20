@@ -1,0 +1,138 @@
+.knowledge-visual {
+  margin: 18px 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+  color: #354c66;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.knowledge-visual header,
+.visual-controls,
+.visual-detail > div,
+.knowledge-visual button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.knowledge-visual button {
+  min-width: 0;
+  text-align: left;
+  font-size: 13px;
+  border-radius: 4px;
+  padding: 6px 9px;
+  line-height: 1.5;
+}
+.knowledge-visual svg {
+  flex: none;
+}
+.knowledge-visual button:disabled {
+  opacity: 0.35;
+}
+.knowledge-visual button:enabled:hover,
+.knowledge-visual button[aria-pressed="true"] {
+  background: #ecf3ff;
+  color: var(--blue);
+}
+.knowledge-visual header {
+  padding: 12px 14px 0;
+  flex-wrap: wrap;
+}
+.knowledge-visual header svg {
+  color: var(--blue);
+}
+.knowledge-visual header small {
+  margin-left: auto;
+}
+.knowledge-visual small,
+.visual-reason {
+  color: #647892;
+  font-size: 12px;
+}
+.visual-reason {
+  padding: 4px 14px 12px;
+}
+.visual-steps,
+.visual-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 14px 10px;
+}
+.visual-steps button {
+  border: 1px solid var(--line);
+}
+.visual-steps button[aria-pressed="true"] {
+  border-color: #a6c4f5;
+}
+.visual-steps button small {
+  color: inherit;
+  font-size: 11px;
+}
+.visual-controls {
+  gap: 2px;
+}
+.visual-controls small {
+  margin-left: 5px;
+}
+.visual-detail {
+  padding: 12px 14px;
+  background: #f7f9fc;
+  border-top: 1px solid var(--line);
+}
+.visual-detail > div {
+  margin-bottom: 5px;
+  color: #60728b;
+}
+.visual-detail > div strong {
+  color: #1b725e;
+}
+.visual-detail button,
+.visual-detail small {
+  display: flex;
+  padding: 0;
+  margin-top: 6px;
+  font-size: 12px;
+}
+.visual-detail button {
+  color: var(--blue);
+  overflow-wrap: anywhere;
+}
+.visual-bars {
+  padding: 0 8px 10px;
+}
+.visual-bars button {
+  display: grid;
+  grid-template-columns: 1fr 2fr 1fr;
+  width: 100%;
+  gap: 12px;
+}
+.visual-bars strong {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.visual-track {
+  height: 12px;
+  background: #e5eaf0;
+  border-radius: 2px;
+}
+.visual-track > span {
+  display: block;
+  height: 100%;
+  background: #528a7b;
+  border-radius: 2px;
+}
+.visual-bars button[aria-pressed="true"] .visual-track > span {
+  background: var(--blue);
+}
+.knowledge-visual.invalid {
+  color: #a04326;
+  padding: 12px;
+}
+.knowledge-visual.invalid pre {
+  white-space: pre-wrap;
+}
+.note-live .knowledge-visual {
+  margin: 8px 0;
+}

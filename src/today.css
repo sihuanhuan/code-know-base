@@ -1,0 +1,81 @@
+.ops-tabs {
+  overflow-x: auto;
+}
+.ops-tabs button {
+  white-space: nowrap;
+}
+.today-view {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px 32px;
+  color: #536d90;
+  font-size: 12px;
+  line-height: 1.65;
+}
+.today-view > section {
+  min-width: 0;
+}
+.today-view header,
+.today-view h3,
+.today-view button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.today-view header {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #e6edf6;
+}
+.today-view h3 {
+  font-weight: 550;
+  font-size: 13px;
+  margin: 0;
+}
+.today-view button {
+  font-size: 11px;
+  color: #426cb0;
+}
+.today-view button:hover {
+  color: #184eae;
+}
+.today-view p {
+  font-size: 12px;
+  margin: 12px 0;
+  color: #617a9d;
+}
+.today-view .today-line {
+  width: 100%;
+  padding: 10px 3px;
+  text-align: left;
+  border-bottom: 1px solid #f0f3f7;
+  color: #506b91;
+}
+.today-view .today-line:hover {
+  background: #f6f9fe;
+}
+.today-line strong {
+  font-size: 12px;
+  font-weight: 500;
+  flex: 1;
+  min-width: 0;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.today-line > span {
+  color: #497e70;
+}
+.today-line > span[data-alert="true"] {
+  color: #aa5541;
+}
+.today-line small {
+  color: #7088a8;
+  font-size: 10px;
+}
+@media (max-width: 1080px) {
+  .today-view {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

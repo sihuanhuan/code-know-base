@@ -1,0 +1,173 @@
+.thread-summary {
+  width: min(680px, 90vw);
+  padding: 0;
+  background: white;
+  color: #273b53;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 18px 64px #142b4933;
+  font-size: 14px;
+  letter-spacing: 0;
+  max-height: 90vh;
+  overflow: auto;
+}
+.thread-summary::backdrop {
+  background: #18293952;
+}
+.thread-summary header,
+.thread-summary footer,
+.ts-kinds,
+.ts-filter,
+.ts-turn > label,
+.thread-summary footer span,
+.ts-kinds button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.thread-summary > header {
+  border-bottom: 1px solid var(--line);
+  padding: 15px 21px;
+  font-size: 16px;
+}
+.thread-summary > header > svg {
+  color: var(--blue);
+}
+.thread-summary > header button,
+.ts-filter span {
+  margin-left: auto;
+}
+.thread-summary > header button {
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  color: #51657e;
+}
+.ts-section,
+.ts-result {
+  padding: 18px 21px;
+  display: grid;
+  gap: 14px;
+}
+.ts-kinds {
+  gap: 4px;
+  background: #f2f5fa;
+  padding: 4px;
+  border-radius: 6px;
+}
+.ts-kinds button {
+  flex: 1;
+  justify-content: center;
+  padding: 9px 12px;
+  color: #586b83;
+  border-radius: 4px;
+}
+.ts-kinds button[aria-pressed="true"] {
+  background: white;
+  color: #1a53c0;
+  box-shadow: 0 1px 4px #20365b21;
+  font-weight: 600;
+}
+.ts-filter,
+.ts-note,
+.ts-result > small,
+.thread-summary > footer span {
+  font-size: 13px;
+  color: #53677f;
+}
+.ts-filter button {
+  padding: 5px 9px;
+  border-radius: 4px;
+}
+.ts-filter button[aria-pressed="true"],
+.ts-filter button:hover,
+.ts-turn:hover {
+  background: #eef4ff;
+  color: #245bbe;
+}
+.ts-list {
+  max-height: min(40vh, 380px);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.ts-turn {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  padding: 0 13px;
+}
+.ts-turn + .ts-turn {
+  border-top: 1px solid #ecf0f6;
+}
+.ts-turn > label {
+  padding: 12px 0;
+  min-width: 0;
+  cursor: pointer;
+}
+.ts-turn input {
+  margin: 0;
+  accent-color: var(--blue);
+}
+.ts-turn small {
+  width: 36px;
+  color: #5a7088;
+  flex: none;
+  font-size: 12px;
+}
+.ts-turn label span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+}
+.ts-turn details summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: #3160b7;
+}
+.ts-turn details[open] {
+  grid-column: 1/-1;
+  padding-bottom: 12px;
+}
+.ts-turn details p {
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 8px 0;
+  font-size: 13px;
+}
+.ts-note {
+  display: grid;
+  gap: 6px;
+}
+.ts-note input {
+  width: 100%;
+  border: 1px solid #d4deec;
+  border-radius: 5px;
+  padding: 10px;
+  color: #263a52;
+}
+.ts-section p[role="alert"] {
+  color: #a6411e;
+  margin: 0;
+  font-size: 13px;
+}
+.thread-summary > footer {
+  padding: 13px 21px;
+  border-top: 1px solid var(--line);
+}
+.thread-summary > footer span {
+  margin-right: auto;
+}
+.ts-saved {
+  color: #006d54;
+  background: #eef9f5;
+}
+.ts-saved button:last-child {
+  margin-left: auto;
+}
+.chat-dock .chat-context-actions button {
+  white-space: nowrap;
+}

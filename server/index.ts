@@ -1,3 +1,5 @@
+import { conversationRoutes } from "./conversation-api.ts";
+import { workSchema } from "./chat-work.ts";
 import "dotenv/config";
 import express, {
   type Request,
@@ -11,13 +13,31 @@ import { timingSafeEqual } from "node:crypto";
 import { z, ZodError } from "zod";
 import { Store, id, now } from "./store.ts";
 import { Jobs } from "./jobs.ts";
-import { Repositories, nextDaily, safePath, inScope } from "./repositories.ts";
+import { Repositories, nextDaily, safePath } from "./repositories.ts";
+import { searchSnapshot } from "./search.ts";
+import { searchWork, workKinds, workLabels } from "./work-search.ts";
+import { registerLibrary } from "./library.ts";
+import { registerMarks } from "./marks.ts";
+import { registerGitHistory } from "./git-history.ts";
 import { Dsh } from "./dsh.ts";
+import { registerCompare } from "./compare.ts";
+import { registerEvidence } from "./evidence.ts";
+import { workflowRoutes } from "./workflows.ts";
+import { registerDevelopment } from "./development.ts";
+import { registerTestCatalog, testedPatches } from "./test-catalog.ts";
+import { registerTestRuns } from "./test-runs.ts";
+import { registerStorage } from "./storage.ts";
+import { registerAnswerCheck } from "./answer-check.ts";
 import { Ai } from "./ai.ts";
 import { resolveContext, focusSchema, articleLinks } from "./context.ts";
 import { Workspace } from "./workspace.ts";
 import { workspaceRoutes } from "./workspace-api.ts";
 import { projectsSchema } from "./repo-sync.ts";
+import { acceptedTime, isCandidate } from "../shared/todos.ts";
+import {
+  interactiveInput,
+  updateInteractive,
+} from "./knowledge-interactive.ts";
 import type {
   Repo,
   Snapshot,
@@ -50,6 +70,7 @@ export async function createApplication(
   const ai = new Ai(store, repos, jobs, dsh),
     app = express();
   if (options.seed !== false) await repos.seed();
+  repos.upgradeIndexes();
   const token = options.token ?? process.env.COOLDEVICE_TOKEN ?? "";
   const equal = (value: unknown) =>
     typeof value === "string" &&
@@ -122,6 +143,18 @@ export async function createApplication(
   };
   const workspace = new Workspace(store, ai.knowledge);
   workspaceRoutes(app, store, workspace, ai, repos);
+  registerCompare(app, store);
+  registerEvidence(app, store);
+  registerStorage(app, data);
+  registerAnswerCheck(app, store);
+  registerLibrary(app, store);
+  registerMarks(app, store, repos);
+  registerGitHistory(app, store, repos);
+  registerTestCatalog(app, store);
+  registerTestRuns(app, store, data);
+  const workflows = workflowRoutes(app, store, ai);
+  conversationRoutes(app, store, workflows);
+  registerDevelopment(app, store, jobs, repos, ai);
   const summarizeWorkspace = (
     repoId: string,
     sourceId: string,
@@ -264,38 +297,28 @@ export async function createApplication(
         .enum(["code", "files", "knowledge", "all"])
         .parse(req.query.kind ?? "code");
     if (prefix) safePath(prefix.replace(/\/$/, ""));
-    const files = () =>
-      s.files
-        .filter(
-          (p) =>
-            p.toLowerCase().includes(query.toLowerCase()) &&
-            (!prefix || inScope(p, [prefix])),
-        )
-        .slice(0, 100)
-        .map((path) => ({ kind: "files", path, line: 1, text: "" }));
-    if (kind === "knowledge") {
-      res.json(ai.knowledge.search(s, query, req.query.history === "1"));
-      return;
-    }
+    const results = searchSnapshot(store, s, {
+      query,
+      prefix,
+      kind,
+      history: req.query.history === "1",
+      limit: kind === "files" ? 100 : 60,
+    });
+    const code = results.code.map((r) => ({ ...r, kind: "code" }));
     if (kind === "all") {
       res.json([
-        ...ai.knowledge
-          .search(s, query, req.query.history === "1")
-          .slice(0, 30),
-        ...store
-          .search(s.id, query, prefix, 40)
-          .map((r) => ({ ...r, kind: "code" })),
-        ...files().slice(0, 20),
+        ...results.knowledge.slice(0, 30),
+        ...code.slice(0, 40),
+        ...results.files.slice(0, 20),
       ]);
-      return;
-    }
-    res.json(
-      kind === "files"
-        ? files()
-        : store
-            .search(s.id, query, prefix)
-            .map((r) => ({ ...r, kind: "code" })),
-    );
+    } else
+      res.json(
+        kind === "code"
+          ? code
+          : kind === "knowledge"
+            ? results.knowledge.slice(0, 40)
+            : results.files,
+      );
   });
   app.get("/api/snapshots/:id/lookup", (req, res) => {
     const snapshot = getSnapshot(req.params.id);
@@ -316,9 +339,8 @@ export async function createApplication(
       .max(60)
       .parse(req.query.limit ?? 6);
     const kind = z
-      .enum(["all", "knowledge", "symbols", "code", "files"])
+      .enum(["all", "knowledge", "symbols", "code", "files", ...workKinds])
       .parse(req.query.kind ?? "all");
-    const needle = q.toLowerCase();
     const groups: {
       kind: string;
       label: string;
@@ -334,63 +356,42 @@ export async function createApplication(
           hasMore: rows.length > limit,
         });
     };
-    if (q) {
-      add(
-        "knowledge",
-        "知识文章与笔记",
-        ai.knowledge.search(snapshot, q, req.query.history === "1"),
-      );
-      add(
-        "symbols",
-        "函数与符号",
-        store
-          .symbols(snapshot.id)
-          .filter(
-            (s) =>
-              (!prefix || inScope(s.path, [prefix])) &&
-              `${s.name} ${s.signature}`.toLowerCase().includes(needle),
-          )
-          .sort(
-            (a, b) =>
-              Number(b.name.toLowerCase() === needle) -
-              Number(a.name.toLowerCase() === needle),
-          )
-          .map((s) => ({
-            kind: "symbols",
-            title: s.name,
-            path: s.path,
-            line: s.line,
-            endLine: s.endLine,
-            text: s.brief ?? s.signature,
-            snapshotId: snapshot.id,
-          })),
-      );
+    if (
+      q &&
+      kind !== "tests" &&
+      kind !== "todos" &&
+      kind !== "chats" &&
+      kind !== "requirements"
+    ) {
+      const results = searchSnapshot(store, snapshot, {
+        query: q,
+        prefix,
+        kind,
+        history: req.query.history === "1",
+        limit: limit + 1,
+      });
+      add("knowledge", "知识文章与笔记", results.knowledge);
+      add("symbols", "函数与符号", results.symbols);
       add(
         "code",
         "代码内容",
-        store
-          .search(snapshot.id, q, prefix, limit + 1)
-          .map((r) => ({ ...r, kind: "code", snapshotId: snapshot.id })),
+        results.code.map((r) => ({
+          ...r,
+          kind: "code",
+          snapshotId: snapshot.id,
+        })),
       );
-      add(
-        "files",
-        "文件路径",
-        snapshot.files
-          .filter(
-            (p) =>
-              p.toLowerCase().includes(needle) &&
-              (!prefix || inScope(p, [prefix])),
-          )
-          .slice(0, limit + 1)
-          .map((path) => ({
-            kind: "files",
-            path,
-            line: 1,
-            text: "",
-            snapshotId: snapshot.id,
-          })),
-      );
+      add("files", "文件路径", results.files);
     }
+    if (q)
+      for (const group of workKinds) {
+        if (kind === "all" || group === kind)
+          add(
+            group,
+            workLabels[group],
+            searchWork(store, snapshot, group, q, limit + 1),
+          );
+      }
     res.json({ snapshotId: snapshot.id, commit: snapshot.commit, groups });
   });
   app.get("/api/snapshots/:id/related", (req, res) => {
@@ -543,6 +544,108 @@ export async function createApplication(
     if (!article) throw new Error("知识修订不存在");
     res.json(article);
   });
+  app.delete("/api/knowledge/:id", (req, res) => {
+    const article = store.get<KnowledgeArticle>("knowledge", req.params.id);
+    if (!article) throw new Error("知识修订不存在");
+    const revisions = ai.knowledge.revisions(article);
+    store.db.exec("BEGIN IMMEDIATE");
+    try {
+      const ids = revisions.map((row) => row.id);
+      const placeholders = ids.map(() => "?").join(",");
+      store.db
+        .prepare(
+          `DELETE FROM records WHERE kind='knowledge-interactive' AND (articleId IN (${placeholders}) OR seriesId=?)`,
+        )
+        .run(...ids, article.seriesId);
+      store.db
+        .prepare(
+          `DELETE FROM records WHERE kind='knowledge' AND (id IN (${placeholders}) OR json_extract(data,'$.seriesId')=?)`,
+        )
+        .run(...ids, article.seriesId);
+      store.db.exec("COMMIT");
+    } catch (error) {
+      store.db.exec("ROLLBACK");
+      throw error;
+    }
+    res.status(204).end();
+  });
+  app.get("/api/knowledge/:id/interactive", (req, res) => {
+    const article = store.get<KnowledgeArticle>("knowledge", req.params.id);
+    if (!article) throw new Error("知识修订不存在");
+    res.json(ai.knowledge.interactive(article));
+  });
+  app.get("/api/knowledge-interactive/:id/view", (req, res) => {
+    const item = store.get<import("./types").KnowledgeInteractive>(
+      "knowledge-interactive",
+      req.params.id,
+    );
+    if (!item) throw new Error("交互网页不存在");
+    if (item.kind === "url") {
+      res.redirect(item.url!);
+      return;
+    }
+    res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:");
+    res.type("html").send(item.html);
+  });
+  app.post("/api/knowledge/:id/interactive", (req, res) => {
+    const article = store.get<KnowledgeArticle>("knowledge", req.params.id);
+    if (!article) throw new Error("知识修订不存在");
+    const snapshot = getSnapshot(article.snapshotId);
+    const input = interactiveInput.parse(req.body);
+    const item = ai.knowledge.saveInteractive(snapshot, article, input, "user");
+    const updated = input.insertLink
+      ? ai.knowledge.attachInteractiveLink(article, item, input.placementAfter)
+      : article;
+    res.status(201).json({ item, article: updated });
+  });
+  app.patch("/api/knowledge-interactive/:id", (req, res) => {
+    const current = store.get<import("./types.ts").KnowledgeInteractive>(
+      "knowledge-interactive",
+      req.params.id,
+    );
+    if (!current) throw new Error("交互网页不存在");
+    const article = store.get<KnowledgeArticle>("knowledge", current.articleId);
+    if (!article) throw new Error("知识修订不存在");
+    const snapshot = getSnapshot(current.snapshotId);
+    const item = updateInteractive(
+        store,
+        current,
+        snapshot,
+        article,
+        interactiveInput.parse(req.body),
+        (bound, references) => ai.knowledge.validateReferences(bound, references),
+      );
+    res.json({ item, article });
+  });
+  app.post("/api/knowledge/:id/interactive/:interactiveId/link", (req, res) => {
+    const article = store.get<KnowledgeArticle>("knowledge", req.params.id);
+    const item = store.get<import("./types").KnowledgeInteractive>(
+      "knowledge-interactive",
+      req.params.interactiveId,
+    );
+    if (!article || !item) throw new Error("知识文章或交互网页不存在");
+    if (
+      item.repoId !== article.repoId ||
+      item.snapshotId !== article.snapshotId ||
+      (item.seriesId && item.seriesId !== article.seriesId)
+    )
+      throw new Error("交互网页与知识文章版本不匹配");
+    const input = z
+      .object({ placementAfter: z.string().trim().max(2000).optional() })
+      .parse(req.body ?? {});
+    res.json(ai.knowledge.attachInteractiveLink(article, item, input.placementAfter));
+  });
+  app.delete("/api/knowledge-interactive/:id", (req, res) => {
+    const current = store.get<import("./types").KnowledgeInteractive>(
+      "knowledge-interactive",
+      req.params.id,
+    );
+    if (!current) throw new Error("交互网页不存在");
+    store.db
+      .prepare("DELETE FROM records WHERE kind='knowledge-interactive' AND id=?")
+      .run(current.id);
+    res.status(204).end();
+  });
   app.post("/api/snapshots/:id/knowledge", (req, res) => {
     const input = z
       .object({ force: z.boolean().default(false) })
@@ -565,26 +668,50 @@ export async function createApplication(
     const existing = input.articleId
       ? store.get<KnowledgeArticle>("knowledge", input.articleId)
       : undefined;
-    if (
-      input.articleId &&
-      (!existing ||
-        existing.origin !== "user" ||
-        existing.snapshotId !== snapshot.id)
-    )
-      throw new Error("只能修订同一快照的个人笔记；AI 文章请另存为笔记");
+    if (input.articleId && (!existing || existing.snapshotId !== snapshot.id))
+      throw new Error("只能修订同一快照的知识文章");
     const saved = ai.knowledge.save(snapshot, {
       seriesId: existing?.seriesId,
-      topic: "note",
+      topic: existing?.topic ?? "note",
       title: input.title,
       summary: input.summary,
       content: input.content,
-      references: [],
-      origin: "user",
+      references: existing?.references ?? [],
+      origin: existing?.origin ?? "user",
+      verification:
+        existing?.origin === "dsh"
+          ? existing.verification === "ai"
+            ? "partial"
+            : existing.verification
+          : "verified",
+      verifiedAt: existing?.origin === "dsh" ? now() : existing?.verifiedAt,
+      verificationNote:
+        existing?.origin === "dsh" ? "用户编辑后自动标记为部分人工校验" : existing?.verificationNote,
+      sessionId: existing?.sessionId ?? undefined,
+      conversationSources: existing?.conversationSources,
     });
     summarizeWorkspace(snapshot.repoId, saved.id, () =>
       workspace.refreshWatches(snapshot.repoId),
     );
     res.status(201).json(saved);
+  });
+  app.patch("/api/knowledge/:id/review", (req, res) => {
+    const article = store.get<KnowledgeArticle>("knowledge", req.params.id);
+    if (!article) throw new Error("知识修订不存在");
+    const input = z
+      .object({
+        verification: z.enum(["ai", "partial", "verified"]),
+        note: z.string().trim().max(1000).optional(),
+      })
+      .parse(req.body);
+    res.json(
+      store.put("knowledge", {
+        ...article,
+        verification: input.verification,
+        verifiedAt: input.verification === "ai" ? null : now(),
+        ...(input.note ? { verificationNote: input.note } : {}),
+      }),
+    );
   });
   app.post("/api/dsh/check", async (_req, res) => {
     const cwd = join(data, "connection-check");
@@ -611,6 +738,7 @@ export async function createApplication(
         snapshotId: z.string(),
         text: z.string().trim().min(1).max(20000),
         conversationId: z.string().optional(),
+        work: workSchema.optional(),
         todoId: z.string().optional(),
         patch: z.boolean().optional(),
         path: z.string().optional(),
@@ -642,11 +770,22 @@ export async function createApplication(
         .filter((a) => a.snapshotId === conversation.snapshotId),
     });
   });
+  app.post("/api/conversations/:id/summarize", (req, res) => {
+    const input = z
+      .strictObject({
+        kind: z.enum(["requirement", "todo"]),
+        messageIds: z.array(z.string().min(1).max(128)).min(1),
+        instructions: z.string().default(""),
+      })
+      .parse(req.body);
+    res.status(202).json(ai.summarizeThread(req.params.id, input));
+  });
   app.post("/api/conversations/:id/knowledge", (req, res) => {
     const input = z
       .object({
         target: z.string().min(1).default("auto"),
-        instructions: z.string().max(3000).default(""),
+        messageIds: z.array(z.string().min(1).max(128)).min(1).optional(),
+        instructions: z.string().default(""),
       })
       .parse(req.body);
     res.status(202).json(ai.startArchive(req.params.id, input));
@@ -701,27 +840,99 @@ export async function createApplication(
     store.put("todo", todo);
     res.status(201).json(todo);
   });
+  const todoEdit = z
+    .object({
+      title: z.string().trim().min(1).max(200).optional(),
+      body: z.string().max(20000).optional(),
+      status: z
+        .enum(["open", "in_progress", "resolved", "dismissed"])
+        .optional(),
+      priority: z.enum(["high", "medium", "low"]).optional(),
+      accept: z.literal(true).optional(),
+    })
+    .strict()
+    .refine((edit) => Object.keys(edit).length > 0, "请指定 TODO 更新内容");
+  function updateTodo(
+    todo: Todo,
+    { accept, ...edit }: z.infer<typeof todoEdit>,
+  ) {
+    if (accept && (!isCandidate(todo) || edit.status === "dismissed"))
+      throw new Error("仅可确认待复核的候选 TODO");
+    const updatedAt = now();
+    const updated: Todo = { ...todo, ...edit, updatedAt };
+    if (todo.source !== "user") {
+      const confirmed =
+        accept ||
+        updated.title !== todo.title ||
+        updated.body !== todo.body ||
+        updated.priority !== todo.priority ||
+        updated.status === "in_progress" ||
+        updated.status === "resolved";
+      updated.acceptedAt = acceptedTime(todo) ?? (confirmed ? updatedAt : null);
+      if (updated.acceptedAt && todo.source === "source-comment") {
+        // Only retire the exact legacy placeholder, never a user's written description.
+        const marker =
+          /^源码中的 (TODO|FIXME) 标记。此条目由确定性扫描导入，尚未经过 AI 或人工确认。$/.exec(
+            updated.body,
+          );
+        if (marker) updated.body = `由源码中的 ${marker[1]} 注释自动导入。`;
+      }
+    }
+    return store.put("todo", updated);
+  }
   app.patch("/api/todos/:id", (req, res) => {
     const todo = store.get<Todo>("todo", req.params.id);
     if (!todo) throw new Error("TODO 不存在");
-    const input = z
-      .object({
-        title: z.string().trim().min(1).max(200).optional(),
-        body: z.string().max(20000).optional(),
-        status: z
-          .enum(["open", "in_progress", "resolved", "dismissed"])
-          .optional(),
-        priority: z.enum(["high", "medium", "low"]).optional(),
-      })
-      .parse(req.body);
-    const updated = store.put("todo", { ...todo, ...input, updatedAt: now() });
+    const updated = updateTodo(todo, todoEdit.parse(req.body));
     summarizeWorkspace(todo.repoId, `todo:${id()}`, () =>
       workspace.refreshWatches(todo.repoId),
     );
     res.json(updated);
   });
+  app.post("/api/repos/:id/todos/triage", (req, res) => {
+    const { ids, action } = z
+      .object({
+        ids: z
+          .array(z.string().min(1).max(128))
+          .min(1)
+          .max(500)
+          .refine(
+            (keys) => new Set(keys).size === keys.length,
+            "TODO 编号重复",
+          ),
+        action: z.enum(["accept", "dismiss"]),
+      })
+      .strict()
+      .parse(req.body);
+    const repoId = req.params.id;
+    store.db.exec("BEGIN IMMEDIATE");
+    try {
+      getRepo(repoId);
+      const candidates = ids.map((key) => {
+        const todo = store.get<Todo>("todo", key);
+        if (!todo || todo.repoId !== repoId || !isCandidate(todo))
+          throw new Error(
+            "仅可批量处理本仓库的待复核候选，列表可能已变化，请刷新",
+          );
+        return todo;
+      });
+      for (const todo of candidates)
+        updateTodo(
+          todo,
+          action === "accept" ? { accept: true } : { status: "dismissed" },
+        );
+      store.db.exec("COMMIT");
+    } catch (error) {
+      store.db.exec("ROLLBACK");
+      throw error;
+    }
+    summarizeWorkspace(repoId, `triage:${id()}`, () =>
+      workspace.refreshWatches(repoId),
+    );
+    res.json({ updated: ids.length });
+  });
   app.get("/api/todos/:id/patches", (req, res) =>
-    res.json(store.patches(req.params.id)),
+    res.json(testedPatches(store, req.params.id)),
   );
   app.get("/api/patches/:id/download", (req, res) => {
     const patch = store.get<Patch>("patch", req.params.id);
@@ -796,6 +1007,7 @@ export async function createApplication(
         /* A running sync owns this repo. Retry at the next tick. */
       }
     }
+    workflows.tick();
   }, 30000);
   scheduler.unref();
   return {
@@ -805,6 +1017,7 @@ export async function createApplication(
     jobs,
     ai,
     workspace,
+    workflows,
     close: () => {
       clearInterval(scheduler);
       jobs.events.off("change", updateWorkspace);

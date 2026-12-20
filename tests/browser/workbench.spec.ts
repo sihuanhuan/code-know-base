@@ -1,9 +1,75 @@
 import { test, expect } from "@playwright/test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { command } from "../../server/process.ts";
 import { prepareRepoCli, repoFixture } from "../repo-fixture.ts";
+for (const width of [2048, 2560]) {
+  test(`desktop ${width}: workspace panes, task filters and project settings`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: (width * 9) / 16 });
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto("/code");
+    await expect(page.locator(".view-lines")).toBeVisible({ timeout: 20000 });
+    const size = async (selector: string) =>
+      page.locator(selector).evaluate((node) => {
+        const { width, left, right, top } = node.getBoundingClientRect();
+        return { width, left, right, top };
+      });
+    const handle = page.getByRole("separator", { name: "文件树宽度" });
+    const start = await size(".explorer");
+    await handle.press("ArrowRight");
+    await expect
+      .poll(async () => Math.round((await size(".explorer")).width))
+      .toBe(Math.round(start.width) + 16);
+    await page.reload();
+    await expect(page.locator(".view-lines")).toBeVisible();
+    expect(Math.round((await size(".explorer")).width)).toBe(
+      Math.round(start.width) + 16,
+    );
+    await handle.press("Home");
+    await page.getByLabel("打开全局会话", { exact: true }).click();
+    await expect(page.locator(".chat-dock")).toBeVisible();
+    expect((await size(".inspector")).right).toBeLessThanOrEqual(
+      (await size(".chat-dock")).left,
+    );
+    expect((await size(".code-main")).width).toBeGreaterThan(650);
+    await page.getByLabel("关闭全局会话", { exact: true }).click();
+    const nav = page.locator(".sidebar");
+    await nav.getByRole("button", { name: "TODO", exact: true }).click();
+    await page.locator(".todo-item").first().click();
+    expect((await size(".todo-detail-scroll")).right).toBeLessThanOrEqual(
+      (await size(".todo-discussion")).left,
+    );
+    await nav.getByRole("button", { name: "任务记录" }).click();
+    const filters = page
+      .getByRole("group", { name: "任务状态筛选" })
+      .getByRole("button");
+    await expect(filters).toHaveCount(6);
+    expect(
+      await filters.evaluateAll(
+        (rows) => new Set(rows.map((r) => r.getBoundingClientRect().top)).size,
+      ),
+    ).toBe(1);
+    await filters.first().click();
+    await nav.getByRole("button", { name: "项目与设置" }).click();
+    await expect(page.locator(".onboarding-step").first()).toBeVisible();
+    expect(
+      await page
+        .locator(".onboarding-step")
+        .evaluateAll(
+          (rows) =>
+            new Set(rows.map((r) => r.getBoundingClientRect().top)).size,
+        ),
+    ).toBe(1);
+    expect(
+      (await size(".settings-group:first-child")).right,
+    ).toBeLessThanOrEqual((await size(".workflow-panel")).left);
+    expect(errors).toEqual([]);
+  });
+}
 test("source browser, folder search, TODO editing and settings are usable", async ({
   page,
 }) => {
@@ -342,7 +408,7 @@ test("conversation merge review saves a new revision and links back to its origi
   await expect(
     page.locator(".thread-message.assistant .markdown"),
   ).toContainText("环境温度");
-  await page.getByRole("button", { name: "沉淀此对话", exact: true }).click();
+  await page.getByRole("button", { name: "知识合并记录", exact: true }).click();
   await expect(
     page.getByRole("dialog", { name: "将对话沉淀为知识" }),
   ).toBeVisible();
@@ -456,7 +522,7 @@ test("article code previews, backlinks and browser history retain the exact revi
     await request.post("/api/knowledge", {
       data: {
         snapshotId,
-        title: "双向导航阅读验收",
+        title: "双向导航阅读验收 " + crypto.randomUUID().slice(0, 8),
         summary: "历史修订与位置",
         content,
       },
@@ -496,6 +562,11 @@ test("article code previews, backlinks and browser history retain the exact revi
   await link.click();
   await peek.getByRole("button", { name: "打开完整代码" }).click();
   await expect(page.locator(".file-tab")).toContainText("demo_quota.c");
+  // Let the revision list arrive before the requested deep link.
+  await page.route("**/api/knowledge/" + first.id, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    await route.continue();
+  });
   await page.goBack();
   await expect(page.locator(".knowledge-article .markdown")).toContainText(
     "阅读段落 65",
@@ -821,9 +892,9 @@ test("follows, revision review, action inbox and context preview form a visible 
   await expect(dock.getByRole("textbox", { name: "知识库提问" })).toHaveValue(
     /请复核.*v1/s,
   );
-  await dock.getByRole("button", { name: "材料与预算", exact: true }).click();
+  await dock.getByRole("button", { name: "预览材料", exact: true }).click();
   await expect(dock.locator(".context-trace")).toContainText(
-    "实际 token：未提供",
+    "本轮预计发送的材料",
   );
   await expect(dock.locator(".trace-materials")).toContainText(note.title);
   await dock.locator(".trace-omitted > summary").click();
@@ -1096,6 +1167,41 @@ test("inbox highlights failures, opens merge drafts and makes update impacts nav
   });
 });
 
+test("stale project and snapshot links recover all four sidebar views", async ({
+  page,
+  request,
+}) => {
+  const { repos } = await (await request.get("/api/bootstrap")).json();
+  const current = repos[0];
+  await page.goto("/code?repo=removed&snapshot=expired&path=old.c&line=234");
+  await expect(page.getByRole("alert")).toContainText("原项目或快照不可用");
+  await expect(page.locator(".file-tab")).toContainText("demo_quota.c");
+  await expect(page).toHaveURL(
+    (url) =>
+      url.searchParams.get("snapshot") === current.currentSnapshot &&
+      !url.searchParams.has("line"),
+  );
+  const nav = page.getByRole("navigation");
+  for (const [label, route, content] of [
+    ["知识库", "/knowledge", page.getByText("知识目录", { exact: true })],
+    ["知识问答", "/chat", page.getByRole("textbox", { name: "知识库提问" })],
+    ["TODO", "/todos", page.locator(".todo-item").first()],
+    ["代码浏览", "/code", page.locator(".file-tab")],
+  ] as const) {
+    await nav.getByRole("button", { name: new RegExp("^" + label) }).click();
+    await expect(content).toBeVisible();
+    await expect(page).toHaveURL(
+      (url) =>
+        url.pathname === route && url.searchParams.get("repo") === current.id,
+    );
+  }
+  await page.goBack();
+  await expect(page.locator(".todo-item").first()).toBeVisible();
+  await page.reload();
+  await expect(page.locator(".todo-item").first()).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
 test("real repository guide separates sync, index, semantics, analysis and knowledge", async ({
   page,
   request,
@@ -1186,7 +1292,7 @@ test("Repo connection and focus changes retain the complete build workspace", as
     await button("保存并同步").click();
     const details = page.locator(".repo-details");
     await expect(details).toContainText("全部 3 个子仓", { timeout: 10000 });
-    await expect(details).toContainText("2 个子仓 · 2 个目录");
+    await expect(details).toContainText("2 个子仓 · 2 条路径");
     await expect(details).toContainText("2 个文件");
     await expect(details).not.toContainText("tools/version.h");
     await details.screenshot({ path: "test-results/versions.png" });
@@ -1200,4 +1306,423 @@ test("Repo connection and focus changes retain the complete build workspace", as
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("C++ navigation and empty chat follow a deep cursor without displacing drafts", async ({
+  page,
+  request,
+}) => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "cpp-reading-")));
+  try {
+    const git = (...args: string[]) => command("git", args, { cwd: dir });
+    await git("init", "-b", "main");
+    await mkdir(join(dir, "src"));
+    await writeFile(
+      join(dir, "src", "Domain.cpp"),
+      [
+        "int Domain::target() { return 42; }",
+        "int Domain::run() {",
+        ...Array(500).fill("  // filler"),
+        "  return target();",
+        "}",
+        "const int outside = 17;",
+      ].join("\n"),
+    );
+    await git("add", "src");
+    await git(
+      "-c",
+      "user.name=Local Test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "-m",
+      "fixture",
+    );
+    const created = await (
+      await request.post("/api/repos", {
+        data: {
+          name: "C++ 阅读验收",
+          source: dir,
+          ref: "main",
+          scopes: ["src"],
+          dailySync: false,
+          autoAnalyze: false,
+        },
+      })
+    ).json();
+    const repo = created.repo.id;
+    await expect
+      .poll(
+        async () =>
+          (await (await request.get("/api/repos/" + repo)).json()).repo
+            .currentSnapshot,
+      )
+      .toBeTruthy();
+    const button = (name: string) =>
+      page.getByRole("button", { name, exact: true });
+    await page.setViewportSize({ width: 920, height: 768 });
+    await page.goto(`/code?repo=${repo}&path=src%2FDomain.cpp&line=503`);
+    await expect(page).toHaveURL(/snapshot=.*&line=503/);
+    await expect(
+      page.locator(".line-numbers").filter({ hasText: /^503$/ }),
+    ).toBeVisible();
+    await expect(page.locator(".view-lines")).toContainText("return target");
+    await expect(page.locator(".code-statusbar")).toContainText("C++");
+    await expect(page.locator(".explorer")).toBeHidden();
+    await expect(page.locator(".inspector")).toBeHidden();
+    await button("切换文件树").click();
+    await expect(page.locator(".explorer")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".explorer")).toBeHidden();
+    const width = async () =>
+      (await page.locator(".editor-container").boundingBox())!.width;
+    const original = await width();
+    await button("专注阅读").click();
+    await expect.poll(width).toBeGreaterThan(original);
+    await button("切换分析侧栏").click();
+    await expect(page.locator(".inspector .symbol-name")).toHaveText("run");
+    await page.keyboard.press("Escape");
+    await button("退出专注阅读").click();
+    const attachment = page.locator(".focus-attachment pre");
+    await button("打开全局会话").click();
+    await expect(attachment).toContainText("503:   return target();");
+    await button("关闭全局会话").click();
+    const move = async (lineNumber: number, column: number) =>
+      page.evaluate(
+        async (pos) => {
+          const resource = performance
+            .getEntriesByType("resource")
+            .find((r) => r.name.includes("monaco-editor_editor_editor__api"))!;
+          const { editor } = await import(resource.name);
+          const instance = editor.getEditors()[0];
+          instance.setPosition(pos);
+          instance.focus();
+        },
+        { lineNumber, column },
+      );
+    await move(503, 12);
+    await page.keyboard.press("F12");
+    await expect(page.locator(".view-lines")).toContainText("Domain::target");
+    await button("打开全局会话").click();
+    await expect(attachment).toHaveText(
+      "1: int Domain::target() { return 42; }",
+    );
+    await button("关闭全局会话").click();
+    await move(505, 4);
+    await button("打开全局会话").click();
+    await expect(attachment).toContainText("505: const int outside");
+    await expect(attachment).not.toContainText("Domain::target");
+    await page.getByLabel("知识库提问").fill("请保留这段上下文");
+    await button("关闭全局会话").click();
+    await move(1, 4);
+    await button("打开全局会话").click();
+    await expect(attachment).toContainText("505: const int outside");
+    await expect(page.getByLabel("知识库提问")).toHaveValue("请保留这段上下文");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("Chinese lookup, file tabs and source candidate triage work together", async ({
+  page,
+  request,
+}) => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "triage-reading-")));
+  try {
+    const git = (...args: string[]) => command("git", args, { cwd: dir });
+    await git("init", "-b", "main");
+    await mkdir(join(dir, "src"));
+    await writeFile(
+      join(dir, "src", "context.c"),
+      "// TODO: unrelated\nint context(void) {\n  return 42;\n}\n",
+    );
+    await writeFile(
+      join(dir, "src", "state.cpp"),
+      "// FIXME: validate value\nvoid Controller::setThermalState(int value) {\n  // TODO: validate status\n}\n",
+    );
+    await git("add", "src");
+    await git(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "-m",
+      "fixture",
+    );
+    const created = await (
+      await request.post("/api/repos", {
+        data: {
+          name: "候选复核",
+          source: dir,
+          ref: "main",
+          scopes: ["src"],
+          dailySync: false,
+          autoAnalyze: false,
+        },
+      })
+    ).json();
+    const repo = created.repo.id;
+    const read = async () => (await request.get("/api/repos/" + repo)).json();
+    await expect.poll(async () => (await read()).todos.length).toBe(3);
+    const button = (name: string) =>
+      page.getByRole("button", { name, exact: true });
+    const tab = (name: string) => page.getByRole("tab", { name, exact: true });
+    await page.goto(`/code?repo=${repo}&path=src%2Fcontext.c&line=2&endLine=3`);
+    await expect(page.locator(".view-lines")).toBeVisible();
+    await button("打开全局搜索").click();
+    await page.locator("#quick-search").fill("温控状态是怎么更新的");
+    const hit = page
+      .locator(".search-result")
+      .filter({ has: page.locator("strong", { hasText: "setThermalState" }) })
+      .first();
+    await expect(hit.locator(".search-reason")).toBeVisible();
+    await hit.click();
+    await expect(tab("state.cpp")).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator(".view-lines")).toContainText("setThermalState");
+    await tab("context.c").click();
+    await expect(page.locator(".view-lines")).toContainText("return");
+    await button("关闭 context.c").click();
+    await expect(tab("context.c")).toHaveCount(0);
+    await button("最近阅读").click();
+    await button("重新打开已关闭文件").click();
+    await page.reload();
+    await expect(tab("context.c")).toHaveAttribute("aria-selected", "true");
+    await expect(tab("state.cpp")).toBeVisible();
+    await expect(page.locator(".view-lines")).toContainText("return");
+    await button("打开全局会话").click();
+    await expect(page.locator(".focus-attachment summary")).toContainText(
+      "L2–3",
+    );
+    await button("关闭全局会话").click();
+    await button("TODO").click();
+    await expect(button("TODO").locator("b")).toHaveText("0");
+    await expect(page.locator(".todo-item")).toHaveCount(3);
+    await page.getByLabel("筛选 TODO", { exact: true }).fill("state.cpp");
+    await expect(page.locator(".todo-item")).toHaveCount(2);
+    await page.getByLabel("全选当前候选").check();
+    await page.locator(".todo-batch").getByText("加入待办").click();
+    await expect(button("TODO").locator("b")).toHaveText("2");
+    await page.getByLabel("筛选 TODO", { exact: true }).clear();
+    await expect(page.locator(".todo-item")).toHaveCount(1);
+    await expect(page.locator(".todo-item")).toContainText("unrelated");
+    await page.getByLabel("全选当前候选").check();
+    await page.locator(".todo-batch").getByText("忽略").click();
+    await button("确认忽略").click();
+    await expect(page.locator(".todo-item")).toHaveCount(0);
+    await button("已关闭").click();
+    await page.setViewportSize({ width: 390, height: 760 });
+    await page.locator(".todo-item").click();
+    await page.getByLabel("任务状态").selectOption("open");
+    await expect(button("加入待办")).toBeVisible();
+    await button("返回任务列表").click();
+    await expect(page.locator(".todo-list-filter .active")).toContainText(
+      "候选",
+    );
+    await expect(page.locator(".todo-item")).toHaveCount(1);
+    await page.locator(".todo-item").click();
+    await button("加入待办").click();
+    await expect(button("TODO").locator("b")).toHaveText("3");
+    await button("返回任务列表").click();
+    await expect(page.locator(".todo-item")).toHaveCount(3);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("knowledge evidence opens the correct revision diff; workflow preview stays read-only", async ({
+  page,
+  request,
+}) => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "versions-")));
+  try {
+    const git = (...args: string[]) => command("git", args, { cwd: dir });
+    await git("init", "-b", "main");
+    await mkdir(join(dir, "src"));
+    const commit = async (value: number) => {
+      await writeFile(
+        join(dir, "src", "main.c"),
+        `int answer(void) {\n  return ${value};\n}\n`,
+      );
+      await git("add", "src");
+      await git(
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "-m",
+        "value " + value,
+      );
+    };
+    await commit(1);
+    const created = await (
+      await request.post("/api/repos", {
+        data: {
+          name: "知识版本",
+          source: dir,
+          ref: "main",
+          scopes: ["src"],
+          dailySync: false,
+          autoAnalyze: false,
+        },
+      })
+    ).json();
+    const repo = created.repo.id;
+    const read = async () =>
+      (await (await request.get("/api/repos/" + repo)).json()).repo
+        .currentSnapshot;
+    await expect.poll(read).toBeTruthy();
+    const first = await read();
+    const article = await (
+      await request.post("/api/knowledge", {
+        data: {
+          snapshotId: first,
+          title: "返回值核对",
+          summary: "返回 1",
+          content: `[实现](/code?snapshot=${first}&path=src%2Fmain.c&line=2)`,
+        },
+      })
+    ).json();
+    await commit(2);
+    await request.post(`/api/repos/${repo}/sync`, {
+      data: { mode: "incremental" },
+    });
+    await expect.poll(read).not.toBe(first);
+    const current = await read();
+    await page.goto(
+      `/knowledge?repo=${repo}&snapshot=${first}&article=${article.id}`,
+    );
+    const btn = (name: string) =>
+      page.getByRole("button", { name, exact: true });
+    await page.locator(".evidence-panel summary").click();
+    await expect(page.locator(".evidence-panel")).toContainText(
+      "同位置内容变化",
+    );
+    await btn("对比文件").click();
+    const diff = page.getByRole("dialog", { name: "版本对比" });
+    await expect(diff.getByLabel("基准版本", { exact: true })).toHaveValue(
+      first,
+    );
+    await expect(diff.getByLabel("目标版本", { exact: true })).toHaveValue(
+      current,
+    );
+    await expect(diff.locator(".diff-code")).toContainText("return 1;");
+    await expect(diff.locator(".diff-code")).toContainText("return 2;");
+    await btn("打开目标版本第 2 行").click();
+    await expect(page.locator(".view-lines")).toContainText("return 2;");
+    await expect(page).toHaveURL(
+      new RegExp("snapshot=" + current + ".*line=2"),
+    );
+    await btn("项目与设置").click();
+    const panel = page.getByRole("region", { name: "工作流" });
+    await btn("新建工作流").click();
+    await panel.getByLabel("工作流名称").fill("复核新基线");
+    await panel.getByLabel("提示词").fill("请对照 answer 函数的变化");
+    await btn("添加后续步骤").click();
+    await panel.getByLabel("步骤 2", { exact: true }).fill("再核对一次证据");
+    await expect(panel.getByLabel("触发方式")).toHaveValue("manual");
+    await btn("保存工作流").click();
+    await btn("预览材料").click();
+    await expect(panel).toContainText("1 个文件变化");
+    const rows = await (
+      await request.get(`/api/repos/${repo}/workflows`)
+    ).json();
+    expect(rows[0].enabled).toBe(false);
+    expect(rows[0].steps).toEqual(["再核对一次证据"]);
+    await expect(panel.locator(".context-trace")).toHaveCount(2);
+    expect(rows[0].lastRun).toBeUndefined();
+    await btn("删除工作流").click();
+    await btn("确认删除").click();
+    await expect(panel).toContainText("尚未创建工作流");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("testing workspace pins a case, records manual evidence and separates simulation", async ({
+  page,
+  request,
+}) => {
+  const boot = await (await request.get("/api/bootstrap")).json();
+  const repo =
+    boot.repos.find((item: { demo: boolean }) => item.demo) ?? boot.repos[0];
+  const get = async () =>
+    (await request.get("/api/repos/" + repo.id + "/testing")).json();
+  const btn = (name: string) => page.getByRole("button", { name, exact: true });
+  const tab = (name: string) => page.getByRole("tab", { name, exact: true });
+  await page.goto(`/code?repo=${repo.id}&snapshot=${repo.currentSnapshot}`);
+  await expect(page.locator(".view-lines")).toBeVisible();
+  await btn("打开关联与复核").click();
+  await btn("新建关联用例").click();
+  await page.getByLabel("用例标题").fill("手动确认事件");
+  await page.getByLabel("操作步骤 1").fill("触发一次事件");
+  await page.getByLabel("预期结果 1").fill("收到一次通知");
+  await btn("保存用例").click();
+  await expect(btn("修订用例")).toBeVisible();
+  await tab("计划").click();
+  await btn("新建计划").click();
+  await page.getByLabel("计划名称").fill("版本验证");
+  await page.getByRole("dialog").getByRole("checkbox").first().check();
+  await btn("保存计划").click();
+  await btn("去执行").click();
+  await btn("开始执行").click();
+  const summary = page.locator(".tr-case summary");
+  await expect(summary).toContainText("未执行");
+  await summary.click();
+  await page.getByLabel("实际结果").fill("已核对通知和轨迹");
+  await page.getByLabel("执行结果").selectOption("PASS");
+  await page.reload();
+  await expect(tab("执行")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByLabel("实际结果")).toHaveValue("已核对通知和轨迹");
+  await expect(page.getByLabel("执行结果")).toHaveValue("PASS");
+  await expect(summary).toContainText("未执行");
+  await expect(btn("结束执行")).toBeDisabled();
+  await btn("保存结果").click();
+  await expect(summary).toContainText("通过");
+  await page.locator('input[aria-label="上传附件"]').setInputFiles({
+    name: "evidence.log",
+    mimeType: "text/plain",
+    buffer: Buffer.from("event:1"),
+  });
+  await expect(page.locator(".tr-case a")).toContainText("evidence.log");
+  await btn("结束执行").click();
+  await btn("确认结束").click();
+  await expect(page.getByLabel("选择报告")).toBeVisible();
+  await expect(page.locator(".test-workspace")).toContainText(
+    "已核对通知和轨迹",
+  );
+  await page.screenshot({ path: "test-results/manual-report.png" });
+  await tab("执行").click();
+  await page.getByLabel("执行方式").selectOption("simulated");
+  await btn("开始模拟").click();
+  await expect(page.locator(".test-workspace")).toContainText("未执行实测");
+  await page.reload();
+  await expect(page.locator(".test-workspace")).toContainText("未执行实测");
+  await page.getByRole("button", { name: /实测报告 1/ }).click();
+  await expect(page.locator(".test-workspace")).toContainText(
+    "已核对通知和轨迹",
+  );
+  await page.getByTitle("查看用例修订").first().click();
+  await expect(tab("用例")).toHaveAttribute("aria-selected", "true");
+  await tab("报告").click();
+  await btn("打开全局搜索").click();
+  await page.locator("#quick-search").fill("触发一次事件");
+  await page
+    .getByRole("region", { name: "测试用例", exact: true })
+    .locator(".search-result")
+    .click();
+  await expect(tab("用例")).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".qa-detail")).toContainText("手动确认事件");
+  const data = await get();
+  expect(data.runs).toHaveLength(2);
+  expect(data.cases[0].links.path).toBeTruthy();
+  expect(
+    data.runs.find((r: { runner: string }) => r.runner === "manual").results[0]
+      .attachments[0].name,
+  ).toBe("evidence.log");
+  await page.setViewportSize({ width: 390, height: 800 });
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
 });

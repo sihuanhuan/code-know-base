@@ -868,7 +868,16 @@ test("classified lookup has independent categories and source backlinks use expl
   ).json();
   assert.deepEqual(
     lookup.groups.map((g: any) => g.kind),
-    ["knowledge", "symbols", "code", "files"],
+    [
+      "knowledge",
+      "symbols",
+      "code",
+      "files",
+      "todos",
+      "tests",
+      "chats",
+      "requirements",
+    ],
   );
   assert.equal(lookup.groups[0].items[0].articleId, article.id);
   assert.equal(lookup.groups[1].items[0].title, "quota_state_to_bytes");

@@ -14,6 +14,7 @@ import "monaco-editor/editor/contrib/bracketMatching/browser/bracketMatching";
 import EditorWorker from "monaco-editor/editor/editor.worker?worker";
 import { post } from "./api";
 import { readSession, writeSession } from "./reading";
+import { sourceLanguage, type CodeSelection } from "../shared/source";
 import type { CodeSymbol, Snapshot } from "../server/types";
 (self as any).MonacoEnvironment = { getWorker: () => new EditorWorker() };
 loader.config({ monaco });
@@ -46,12 +47,11 @@ export default function CodeView(props: {
   path: string;
   content: string;
   symbols: CodeSymbol[];
-  selected?: string;
   jumpLine?: number;
   jumpEndLine?: number;
-  onSelect: (symbol: CodeSymbol) => void;
+  jumpRequest: number;
   onNavigate: (path: string, line?: number) => void;
-  onSelection?: (range: { line: number; endLine: number } | null) => void;
+  onSelection: (range: CodeSelection) => void;
   onAsk?: () => void;
 }) {
   const latest = useRef(props);
@@ -63,7 +63,7 @@ export default function CodeView(props: {
   const uri = `file:///cooldevice/${props.snapshot.id}/${props.path}`;
   const appliedTarget = useRef("");
   const targetKey = () =>
-    `${latest.current.snapshot.id}:${latest.current.path}:${latest.current.jumpLine || 0}:${latest.current.jumpEndLine || 0}`;
+    `${latest.current.snapshot.id}:${latest.current.path}:${latest.current.jumpLine || 0}:${latest.current.jumpEndLine || 0}:${latest.current.jumpRequest}`;
   const jump = (editor: monaco.editor.IStandaloneCodeEditor) => {
     const p = latest.current,
       model = editor.getModel();
@@ -78,7 +78,7 @@ export default function CodeView(props: {
         new monaco.Range(line, 1, endLine, model.getLineMaxColumn(endLine)),
       );
     else editor.setPosition({ lineNumber: line, column: 1 });
-    editor.revealLineInCenter(line);
+    editor.revealLineInCenter(line, monaco.editor.ScrollType.Immediate);
   };
   const update = () => {
     const editor = editorRef.current,
@@ -151,14 +151,22 @@ export default function CodeView(props: {
     };
     const scrollListener = editor.onDidScrollChange(saveView);
     const selectionListener = editor.onDidChangeCursorSelection((e) => {
-      latest.current.onSelection?.(
-        e.selection.isEmpty()
-          ? null
-          : {
-              line: e.selection.startLineNumber,
-              endLine: e.selection.endLineNumber,
-            },
-      );
+      const {
+        startLineNumber: line,
+        endLineNumber,
+        endColumn,
+        positionLineNumber,
+      } = e.selection;
+      const endLine =
+        endLineNumber > line && endColumn === 1
+          ? endLineNumber - 1
+          : endLineNumber;
+      latest.current.onSelection({
+        line,
+        endLine,
+        cursorLine: Math.min(endLine, positionLineNumber),
+        explicit: !e.selection.isEmpty(),
+      });
       saveView();
     });
     const askAction = editor.addAction({
@@ -173,28 +181,29 @@ export default function CodeView(props: {
     });
     const contentListener = editor.onDidChangeModelContent(update);
     const modelListener = editor.onDidChangeModel(update);
-    const listener = editor.onDidChangeCursorPosition((e) => {
-      const p = latest.current;
-      const s = p.symbols.find(
-        (s) =>
-          s.path === p.path &&
-          e.position.lineNumber >= s.line &&
-          e.position.lineNumber <= s.endLine,
-      );
-      if (s) p.onSelect(s);
-    });
-    const hover = monaco.languages.registerHoverProvider("c", {
+    const hover = monaco.languages.registerHoverProvider(["c", "cpp"], {
       provideHover(model, position) {
         const p = latest.current;
-        if (
-          model.uri.toString() !==
-          `file:///cooldevice/${p.snapshot.id}/${p.path}`
-        )
-          return null;
+        if (model !== editor.getModel()) return null;
         const word = model.getWordAtPosition(position);
         const s =
+          p.symbols.find(
+            (s) =>
+              s.name === word?.word &&
+              s.path === p.path &&
+              s.line === position.lineNumber,
+          ) ??
           p.symbols.find((s) => s.name === word?.word && s.path === p.path) ??
           p.symbols.find((s) => s.name === word?.word);
+        if (s && !s.detail)
+          return {
+            contents: [
+              {
+                value: `\`\`\`cpp\n${s.signature}\n\`\`\`\n\n文本候选 · ${s.path}:${s.line}`,
+                isTrusted: false,
+              },
+            ],
+          };
         return s?.detail
           ? {
               contents: [
@@ -208,45 +217,44 @@ export default function CodeView(props: {
           : null;
       },
     });
-    const definition = monaco.languages.registerDefinitionProvider("c", {
-      async provideDefinition(model, position) {
-        const p = latest.current;
-        if (
-          model.uri.toString() !==
-          `file:///cooldevice/${p.snapshot.id}/${p.path}`
-        )
-          return null;
-        let targets: { path: string; line: number; column?: number }[] = [];
-        if (p.snapshot.compileDb) {
-          try {
-            const result = await post(`/snapshots/${p.snapshot.id}/lsp`, {
-              method: "definition",
-              path: p.path,
-              line: position.lineNumber,
-              column: position.column,
-            });
-            targets = result.items;
-          } catch {}
-        }
-        if (!targets.length) {
-          const word = model.getWordAtPosition(position)?.word;
-          const matches = p.symbols.filter((s) => s.name === word);
-          const local = matches.filter((s) => s.path === p.path);
-          targets = local.length ? local : matches;
-        }
-        return targets.map((t) => ({
-          uri: monaco.Uri.parse(
-            `file:///cooldevice/${p.snapshot.id}/${t.path}`,
-          ),
-          range: new monaco.Range(
-            t.line,
-            t.column ?? 1,
-            t.line,
-            (t.column ?? 1) + 1,
-          ),
-        }));
+    const definition = monaco.languages.registerDefinitionProvider(
+      ["c", "cpp"],
+      {
+        async provideDefinition(model, position) {
+          const p = latest.current;
+          if (model !== editor.getModel()) return null;
+          let targets: { path: string; line: number; column?: number }[] = [];
+          if (p.snapshot.compileDb) {
+            try {
+              const result = await post(`/snapshots/${p.snapshot.id}/lsp`, {
+                method: "definition",
+                path: p.path,
+                line: position.lineNumber,
+                column: position.column,
+              });
+              targets = result.items;
+            } catch {}
+          }
+          if (!targets.length) {
+            const word = model.getWordAtPosition(position)?.word;
+            const matches = p.symbols.filter((s) => s.name === word);
+            const local = matches.filter((s) => s.path === p.path);
+            targets = local.length ? local : matches;
+          }
+          return targets.map((t) => ({
+            uri: monaco.Uri.parse(
+              `file:///cooldevice/${p.snapshot.id}/${t.path}`,
+            ),
+            range: new monaco.Range(
+              t.line,
+              t.column ?? 1,
+              t.line,
+              (t.column ?? 1) + 1,
+            ),
+          }));
+        },
       },
-    });
+    );
     const opener = monaco.editor.registerEditorOpener({
       openCodeEditor(_source, resource, selection) {
         const prefix = `/cooldevice/${latest.current.snapshot.id}/`;
@@ -264,7 +272,6 @@ export default function CodeView(props: {
       },
     });
     editor.onDidDispose(() => {
-      listener.dispose();
       contentListener.dispose();
       modelListener.dispose();
       hover.dispose();
@@ -280,10 +287,14 @@ export default function CodeView(props: {
       targetEndLine?: number;
     } | null>(storageKey, null);
     appliedTarget.current = targetKey();
+    // Switching tabs resumes a view even if it was first opened by a line link.
+    // A new link (including a repeated jump to the same range) wins over storage.
     if (
       saved?.view &&
-      saved.targetLine === (latest.current.jumpLine || 0) &&
-      (saved.targetEndLine || 0) === (latest.current.jumpEndLine || 0)
+      (!props.jumpLine ||
+        (!props.jumpRequest &&
+          saved.targetLine === props.jumpLine &&
+          (saved.targetEndLine || 0) === (props.jumpEndLine || 0)))
     )
       editor.restoreViewState(saved.view);
     else jump(editor);
@@ -294,19 +305,14 @@ export default function CodeView(props: {
       appliedTarget.current = targetKey();
       jump(editorRef.current);
     }
-  }, [props.jumpLine, props.jumpEndLine, props.path]);
+  }, [props.jumpLine, props.jumpEndLine, props.jumpRequest, props.path]);
   return (
     <Editor
       height="100%"
       path={uri}
+      saveViewState={false}
       value={props.content}
-      language={
-        /\.[ch]$/.test(props.path)
-          ? "c"
-          : props.path.endsWith(".md")
-            ? "markdown"
-            : "plaintext"
-      }
+      language={sourceLanguage(props.path)}
       theme="cooldevice"
       onMount={mount}
       options={{

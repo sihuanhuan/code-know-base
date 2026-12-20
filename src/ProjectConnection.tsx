@@ -1,3 +1,4 @@
+import type { WorkFields } from "../shared/conversation-work";
 import { useRef, useState } from "react";
 import {
   Boxes,
@@ -79,12 +80,12 @@ export function FocusFields({ initial }: { initial?: ProjectScope[] }) {
             />
           </label>
           <label>
-            仓内目录（逗号分隔）
+            仓内目录或文件（逗号分隔）
             <input
               required
               name="directories"
               defaultValue={row.directories.join(", ")}
-              placeholder={i === 0 ? "src, include" : "src"}
+              placeholder={i === 0 ? "src, include/api.h" : "src"}
             />
           </label>
           <button
@@ -102,8 +103,9 @@ export function FocusFields({ initial }: { initial?: ProjectScope[] }) {
     </div>
   );
 }
-export function ProjectConnection() {
-  const [mode, setMode] = useState("workspace");
+export function ProjectConnection({ draft }: { draft?: WorkFields }) {
+  const scopes = draft?.scope as string[] | undefined;
+  const [mode, setMode] = useState(String(draft?.mode ?? "workspace"));
   return (
     <>
       <div className="connection-tabs" role="group" aria-label="接入方式">
@@ -128,7 +130,12 @@ export function ProjectConnection() {
       <input type="hidden" name="mode" value={mode} />
       <label>
         项目名称
-        <input required name="name" placeholder="例如 服务平台" />
+        <input
+          required
+          name="name"
+          defaultValue={String(draft?.name ?? "")}
+          placeholder="例如 服务平台"
+        />
       </label>
       <label key={mode}>
         {mode === "workspace"
@@ -138,6 +145,7 @@ export function ProjectConnection() {
             : "仓库地址或本机 Git 绝对路径"}
         <input
           name="source"
+          defaultValue={String(draft?.source ?? "")}
           required
           placeholder={
             mode === "workspace"
@@ -152,7 +160,11 @@ export function ProjectConnection() {
         <div className="connection-ref">
           <label>
             主线分支 / ref
-            <input name="ref" required defaultValue="main" />
+            <input
+              name="ref"
+              required
+              defaultValue={String(draft?.branch || "main")}
+            />
           </label>
           {mode === "manifest" && (
             <label>
@@ -172,10 +184,24 @@ export function ProjectConnection() {
       {mode === "git" ? (
         <label>
           分析路径（逗号分隔）
-          <input required name="scopes" placeholder="src, include" />
+          <input
+            required
+            name="scopes"
+            defaultValue={scopes?.join(", ")}
+            placeholder="src, include"
+          />
         </label>
       ) : (
-        <FocusFields />
+        <FocusFields
+          initial={
+            scopes?.length
+              ? scopes.map((x) => {
+                  const [path, dirs] = x.split(":");
+                  return { path, directories: dirs?.split(",") ?? [] };
+                })
+              : undefined
+          }
+        />
       )}
       <label className="checkbox-label">
         <input type="checkbox" name="daily" />
@@ -227,7 +253,7 @@ export function RepoDetails({
       </dd>
       <dt>知识分析范围</dt>
       <dd>
-        {repo.projects?.length} 个子仓 · {repo.scopes.length} 个目录
+        {repo.projects?.length} 个子仓 · {repo.scopes.length} 条路径
         <button
           type="button"
           className="button small"
@@ -238,7 +264,7 @@ export function RepoDetails({
           调整关注范围
         </button>
       </dd>
-      <dt>关注目录</dt>
+      <dt>关注路径</dt>
       <dd>
         {repo.scopes.map((s) => (
           <code key={s} className="scope-path">

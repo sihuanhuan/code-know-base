@@ -8,6 +8,7 @@ import type {
 } from "./types.ts";
 import { Knowledge } from "./knowledge.ts";
 import { Store, now } from "./store.ts";
+import { sourceBudget } from "./retrieval.ts";
 
 export function contextTrace(
   store: Store,
@@ -15,21 +16,11 @@ export function contextTrace(
   prompt: string,
   data: any,
   focuses: ChatAttachment[],
-  identifiers: string[],
-  retrieved: { path: string; line: number; text: string }[],
   todo?: Todo,
   patch?: Patch,
 ): ContextTrace {
   const allSymbols = store.symbols(snapshot.id);
-  const selectedKeys = new Set(
-    (data.symbols?.length ? data.symbols : allSymbols).map(
-      (symbol: { id: string }) => symbol.id,
-    ),
-  );
   const allRelations = store.edges(snapshot.id);
-  const eligibleRelationCount = allRelations.filter(
-    (edge) => selectedKeys.has(edge.from) || selectedKeys.has(edge.to),
-  ).length;
   const relationKey = (edge: {
     from: string;
     to: string;
@@ -58,19 +49,13 @@ export function contextTrace(
     materials.push({
       kind: "code",
       title: f.path,
-      reason: identifiers.some((term) =>
-        f.content.toLowerCase().includes(term.toLowerCase()),
-      )
-        ? "问题标识符命中或同文件上下文；按源码预算提供"
-        : f.path.endsWith(".h")
-          ? "分析范围内的头文件依赖上下文"
-          : "未命中专属代码时补充分析范围内的源码，按文件类型与路径排序",
+      reason: f.reason,
       characters: f.content.length,
       truncated: f.truncated,
       snapshotId: snapshot.id,
       path: f.path,
-      line: 1,
-      endLine: f.content.split("\n").length,
+      line: f.line,
+      endLine: f.endLine,
       excerpt: f.content.slice(0, 500),
     });
   for (const a of data.knowledgeArticles ?? [])
@@ -106,17 +91,17 @@ export function contextTrace(
       reason:
         "相关函数邻接的文本调用或注册候选，最多 80 条；不是已证实运行时调用",
       characters: JSON.stringify(data.relations).length,
-      truncated: eligibleRelationCount > data.relations.length,
+      truncated: data.relationCount > data.relations.length,
       snapshotId: snapshot.id,
     });
-  for (const r of retrieved)
+  for (const r of data.retrieved)
     materials.push({
       kind: "search",
       title: `${r.path}:${r.line}`,
       path: r.path,
       line: r.line,
       endLine: r.line,
-      reason: "本轮问题中提取的代码标识符命中源码 FTS",
+      reason: r.reason ?? "本轮问题中提取的代码标识符命中源码 FTS",
       characters: r.text.length,
       truncated:
         r.text.length === 240 &&
@@ -162,10 +147,10 @@ export function contextTrace(
   const omitted = indexed.filter((p) => !sent.has(p));
   const relevantAnalyses = allSymbols.filter((s) => s.brief);
   const sentAnalyses = new Set(
-    (data.savedAnalyses ?? []).map((a: any) => `${a.path}:${a.name}`),
+    (data.savedAnalyses ?? []).map((a: any) => `${a.path}:${a.line}:${a.name}`),
   );
   const omittedAnalyses = relevantAnalyses.filter(
-    (a) => !sentAnalyses.has(`${a.path}:${a.name}`),
+    (a) => !sentAnalyses.has(`${a.path}:${a.line}:${a.name}`),
   );
   return {
     snapshotId: snapshot.id,
@@ -173,17 +158,10 @@ export function contextTrace(
     buildLabel: snapshot.buildLabel,
     createdAt: now(),
     promptCharacters: prompt.length,
-    estimatedInputTokens: {
-      min: Math.ceil(prompt.length / 4),
-      max: Math.ceil(prompt.length / 1.5),
-    },
-    actualInputTokens: null,
-    actualCost: null,
     materials,
     omitted: [
       {
-        reason:
-          "未进入通用源码正文：检索范围或 60000 字符预算限制；显式附件仍单独列出",
+        reason: `未进入通用源码正文：检索范围或 ${sourceBudget} 字符预算限制；显式附件仍单独列出，片段范围按原文件行号标注`,
         count: omitted.length,
         examples: omitted.slice(0, 12),
       },
@@ -222,6 +200,6 @@ export function contextTrace(
       },
     ],
     notice:
-      "清单记录应用实际发送的材料，不证明模型逐字阅读；dsh 可能沿用历史或通过只读工具补查。token 区间仅按字符粗估，不含历史、系统开销与工具结果；当前协议未提供可核验的实际 token 和费用，不进行金额估算。",
+      "清单记录本轮提交的材料，不证明模型逐字阅读。dsh 可能沿用历史或通过只读工具补查。",
   };
 }

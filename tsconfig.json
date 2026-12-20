@@ -17,6 +17,7 @@
     "server",
     "src",
     "tests",
+    "scripts/demo.ts",
     "vite.config.ts",
     "playwright.config.ts"
   ]

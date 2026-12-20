@@ -15,7 +15,7 @@ export default function ContextTraceView({
     <details className="context-trace" open={preview || undefined}>
       <summary>
         <FileSearch size={13} />
-        {preview ? "本轮预计发送的材料" : "本轮实际发送材料与成本说明"}
+        {preview ? "本轮预计发送的材料" : "本轮实际发送的材料"}
         <span>
           {trace.materials.length} 项 ·{" "}
           {trace.promptCharacters.toLocaleString()} 字符
@@ -25,17 +25,12 @@ export default function ContextTraceView({
         <code>{trace.commit.slice(0, 12)}</code>
         <span>{trace.buildLabel}</span>
         <span>
-          输入粗估 {trace.estimatedInputTokens.min.toLocaleString()}–
-          {trace.estimatedInputTokens.max.toLocaleString()} tokens
-        </span>
-        <span>
-          实际 token：未提供 · 实际费用：未提供
           {trace.elapsedMs !== undefined
             ? ` · 耗时 ${(trace.elapsedMs / 1000).toFixed(1)}s`
             : ""}
         </span>
       </div>
-      <p>{trace.notice}</p>
+      <p>{trace.notice.split("token 区间")[0]}</p>
       <div className="trace-materials">
         {trace.materials.map((m, i) => (
           <details key={i}>

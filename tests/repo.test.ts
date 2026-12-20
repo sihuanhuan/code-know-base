@@ -165,7 +165,7 @@ test(
     repos.changeProjects(store.repo(repo.id)!, [
       { path: "packages/api", directories: ["missing"] },
     ]);
-    await assert.rejects(sync(), /关注目录/);
+    await assert.rejects(sync(), /关注路径/);
     assert.equal(store.repo(repo.id)?.currentSnapshot, third.id);
     const secondApp = await createApplication(join(dir, "external-data"), {
       seed: false,
@@ -174,11 +174,17 @@ test(
       secondApp.close();
       secondApp.store.db.close();
     });
+    await commit("shared", {
+      "include/unrelated.h": "// TODO: outside focus\n",
+    });
     const existing = await secondApp.repos.create({
       ...config,
       source: root,
       repoMode: "workspace",
-      projects: projects.slice(0, 1),
+      projects: [
+        projects[0],
+        { path: "libraries/common", directories: ["include/service.h"] },
+      ],
     });
     await writeFile(join(root, src), "// uncommitted changes\n");
     const { snapshot } = await secondApp.repos.sync(
@@ -187,7 +193,15 @@ test(
       () => {},
       new AbortController().signal,
     );
-    assert.deepEqual(snapshot.files, [src]);
+    assert.deepEqual(snapshot.files, [header, src]);
+    assert.match(
+      await readFile(
+        join(root, "libraries/common/include/unrelated.h"),
+        "utf8",
+      ),
+      /outside focus/,
+    );
+    assert.equal(secondApp.store.todos(existing.id).length, 1);
     assert.match(await secondApp.repos.readSource(snapshot, src), /new code/);
     assert.match(await readFile(join(root, src), "utf8"), /uncommitted/);
   },

@@ -30,6 +30,7 @@ export function RelatedKnowledge({
     let cancelled = false;
     setItems([]);
     setError("");
+    if (!path || !snapshotId) return;
     const params = new URLSearchParams({ path });
     if (line && !wholeFile) {
       params.set("line", String(line));

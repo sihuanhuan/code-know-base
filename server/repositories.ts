@@ -19,6 +19,7 @@ import {
   workspaceRoot,
 } from "./repo-sync.ts";
 import { indexCode, sourceMarkers } from "./indexer.ts";
+import { sourceLanguage } from "../shared/source.ts";
 import { demoFiles, demoSummaries } from "./demo.ts";
 import { Jobs } from "./jobs.ts";
 import { ClangdClient } from "./clangd.ts";
@@ -56,6 +57,7 @@ export function nextDaily(date = new Date()) {
   if (+target <= +date) target.setUTCDate(target.getUTCDate() + 1);
   return target.toISOString();
 }
+const indexKind = "lexical-cpp-v1";
 export class Repositories {
   private locks = new Set<string>();
   private clangds = new Map<string, ClangdClient>();
@@ -64,6 +66,32 @@ export class Repositories {
     readonly store: Store,
     readonly jobs: Jobs,
   ) {}
+  upgradeIndexes() {
+    const old = this.store.db
+      .prepare(
+        "SELECT id FROM records WHERE kind='snapshot' AND json_extract(data,'$.indexKind')='lexical'",
+      )
+      .all() as { id: string }[];
+    for (const { id } of old) {
+      const paths = this.store.db
+        .prepare("SELECT path FROM files WHERE snapshot=?")
+        .all(id) as { path: string }[];
+      if (!paths.some(({ path }) => sourceLanguage(path) === "cpp")) {
+        this.store.upgradeIndex(id, indexKind);
+        continue;
+      }
+      const records = this.store.db
+        .prepare(
+          "SELECT path,content,hash FROM files WHERE snapshot=? ORDER BY path",
+        )
+        .all(id) as unknown as FileRecord[];
+      this.store.upgradeIndex(
+        id,
+        indexKind,
+        indexCode(records, this.store.symbols(id)),
+      );
+    }
+  }
   mirror(repoId: string) {
     return join(this.data, "repos", repoId + ".git");
   }
@@ -101,7 +129,7 @@ export class Repositories {
             (r) => r.kind === "repo" && workspaceRoot(this.data, r) === source,
           )
       )
-        throw new Error("此 Repo 工作区已接入，请在已有工程设置中调整关注目录");
+        throw new Error("此 Repo 工作区已接入，请在已有工程设置中调整关注路径");
     }
     if (
       !(
@@ -211,7 +239,7 @@ export class Repositories {
       repoId,
       "sync",
       this.store.repo(repoId)?.kind === "repo"
-        ? `Repo 全工程同步 · ${mode === "full" ? "重建关注范围索引" : "增量索引关注目录"}`
+        ? `Repo 全工程同步 · ${mode === "full" ? "重建关注范围索引" : "增量索引关注路径"}`
         : mode === "full"
           ? "全量重建代码索引"
           : "同步主线与增量索引",
@@ -332,7 +360,7 @@ export class Repositories {
       } else added = files.length;
       const selected = files.filter((path) => inScope(path, repo.scopes));
       if (selected.length > 5000)
-        throw new Error("分析范围超过 5000 个文件，请缩小关注目录");
+        throw new Error("分析范围超过 5000 个文件，请缩小关注路径");
       const records: FileRecord[] = [];
       let total = 0;
       for (const path of selected) {
@@ -390,7 +418,7 @@ export class Repositories {
         mode,
         compileDb: false,
         buildLabel: "未绑定构建配置 · 文本索引",
-        indexKind: "lexical",
+        indexKind,
       };
       if (repo.demo) {
         await this.writeDemoCompilation(snapshot);
@@ -448,7 +476,7 @@ export class Repositories {
     signal.throwIfAborted();
     if (mode === "incremental" && previous?.commit === digest) {
       this.store.put("repo", { ...this.store.repo(repo.id)!, lastSync: sync });
-      log("完整工作区已更新，关注目录内容未变；复用知识快照");
+      log("完整工作区已更新，关注范围内容未变；复用知识快照");
       return { snapshot: previous, unchanged: true };
     }
     const key = id(),
@@ -484,14 +512,14 @@ export class Repositories {
         previousId: previous?.id ?? null,
         createdAt: now(),
         mode,
-        message: `Repo · ${sync.projects.length} 个关注子仓 · ${repo.scopes.length} 个目录`,
+        message: `Repo · ${sync.projects.length} 个关注子仓 · ${repo.scopes.length} 条路径`,
         files: records.map((f) => f.path),
         indexedFiles: records.length,
         added,
         modified,
         deleted: before.size + added - records.length,
         compileDb: false,
-        indexKind: "lexical",
+        indexKind,
         buildLabel: "未绑定构建配置 · 文本索引",
       };
       signal.throwIfAborted();
@@ -513,30 +541,31 @@ export class Repositories {
   }
   scanMarkers(snapshot: Snapshot, records: FileRecord[]) {
     let count = 0;
+    const fingerprints = new Set(
+      this.store.todos(snapshot.repoId).map((t) => t.fingerprint),
+    );
     for (const marker of sourceMarkers(records)) {
       const fingerprint = hash(
         `${snapshot.repoId}:source-comment:${marker.path}:${marker.title}`,
       );
-      if (
-        this.store
-          .todos(snapshot.repoId)
-          .some((t) => t.fingerprint === fingerprint)
-      )
-        continue;
+      if (fingerprints.has(fingerprint)) continue;
+      fingerprints.add(fingerprint);
+      const createdAt = now();
       const todo: Todo = {
         id: id(),
         repoId: snapshot.repoId,
         snapshotId: snapshot.id,
         title: marker.title,
-        body: `源码中的 ${marker.marker} 标记。此条目由确定性扫描导入，尚未经过 AI 或人工确认。`,
+        body: `由源码中的 ${marker.marker} 注释自动导入。`,
         source: "source-comment",
+        acceptedAt: null,
         status: "open",
         priority: marker.marker === "FIXME" ? "high" : "medium",
         path: marker.path,
         line: marker.line,
         fingerprint,
-        createdAt: now(),
-        updatedAt: now(),
+        createdAt,
+        updatedAt: createdAt,
       };
       this.store.put("todo", todo);
       count++;

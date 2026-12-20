@@ -1,0 +1,37 @@
+{
+  "kind": "repo",
+  "repoMode": "workspace",
+  "name": "XNU · 调度与热保护",
+  "source": "/srv/codebase/apple-xnu",
+  "projects": [
+    {
+      "path": "xnu",
+      "directories": [
+        "doc/scheduler",
+        "osfmk/kern/sched_prim.c",
+        "osfmk/kern/sched_prim.h",
+        "osfmk/kern/sched_clutch.c",
+        "osfmk/kern/sched_clutch.h",
+        "osfmk/kern/sched_amp.c",
+        "osfmk/kern/sched_amp_common.c",
+        "osfmk/kern/sched_amp_common.h",
+        "osfmk/kern/processor.c",
+        "osfmk/kern/processor.h",
+        "osfmk/kern/kern_types.h",
+        "osfmk/kern/thread.h",
+        "osfmk/kern/sfi.c",
+        "osfmk/kern/task_policy.c",
+        "osfmk/arm/machine_routines.h",
+        "iokit/Kernel/IOPMrootDomain.cpp",
+        "iokit/Kernel/IOPerfControl.cpp",
+        "iokit/IOKit/pwr_mgt/IOPMPrivate.h",
+        "iokit/IOKit/pwr_mgt/IOPM.h",
+        "iokit/IOKit/pwr_mgt/RootDomain.h",
+        "iokit/IOKit/perfcontrol",
+        "tests/sched/sched_test_harness/README.md"
+      ]
+    }
+  ],
+  "dailySync": false,
+  "autoAnalyze": false
+}

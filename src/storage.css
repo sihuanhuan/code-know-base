@@ -1,0 +1,44 @@
+.storage-panel {
+  min-width: 0;
+}
+.storage-panel ul {
+  padding: 0;
+  margin: 8px 0;
+}
+.storage-panel li {
+  display: grid;
+  align-items: center;
+  gap: 10px;
+  grid-template-columns: 6em minmax(0, 1fr) 7em;
+  font-size: 12px;
+  color: #526580;
+  line-height: 2;
+}
+.storage-panel li span:last-child {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.storage-panel meter {
+  width: 100%;
+  min-width: 0;
+}
+.storage-panel meter::-webkit-meter-optimum-value {
+  background: #358979;
+}
+.storage-panel summary {
+  cursor: pointer;
+  color: #365fa4;
+  font-size: 12px;
+}
+.storage-panel pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+  line-height: 1.8;
+}
+.storage-panel .card-title {
+  flex-wrap: wrap;
+}
+.storage-panel .card-title button {
+  margin-left: auto;
+}

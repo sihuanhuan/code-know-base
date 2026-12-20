@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { resolve, relative, isAbsolute } from "node:path";
 import { readFile } from "node:fs/promises";
+import { sourceLanguage } from "../shared/source.ts";
 
 export class ClangdClient {
   private proc: ChildProcessWithoutNullStreams;
@@ -149,7 +150,7 @@ export class ClangdClient {
       this.notify("textDocument/didOpen", {
         textDocument: {
           uri,
-          languageId: path.endsWith(".h") ? "c" : "c",
+          languageId: sourceLanguage(path),
           version: 1,
           text: await readFile(file, "utf8"),
         },

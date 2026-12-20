@@ -1,0 +1,21 @@
+{
+  "kind": "repo",
+  "repoMode": "workspace",
+  "name": "Linux v6.12 · Thermal",
+  "source": "/srv/codebase/linux-thermal",
+  "projects": [
+    {
+      "path": "linux",
+      "directories": [
+        "drivers/thermal",
+        "include/linux/thermal.h",
+        "include/linux/cpu_cooling.h",
+        "include/linux/devfreq_cooling.h",
+        "include/uapi/linux/thermal.h",
+        "Documentation/driver-api/thermal"
+      ]
+    }
+  ],
+  "dailySync": false,
+  "autoAnalyze": false
+}

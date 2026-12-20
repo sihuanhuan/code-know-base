@@ -19,6 +19,9 @@ import type {
 } from "../server/types";
 type Props = {
   conversation: Conversation;
+  messageIds?: string[];
+  initialJobId?: string;
+  initialInstructions?: string;
   jobs: Job[];
   busy: boolean;
   onJob: (job: Job) => void;
@@ -28,6 +31,9 @@ type Props = {
 };
 export default function ArchiveDialog({
   conversation,
+  messageIds,
+  initialJobId,
+  initialInstructions,
   jobs,
   busy,
   onJob,
@@ -38,20 +44,22 @@ export default function ArchiveDialog({
   const [articles, setArticles] = useState<KnowledgeArticle[]>([]),
     [proposal, setProposal] = useState<KnowledgeProposal | null>(null),
     [target, setTarget] = useState("auto"),
-    [instructions, setInstructions] = useState("");
-  const [jobId, setJobId] = useState(""),
+    [instructions, setInstructions] = useState(initialInstructions ?? "");
+  const [jobId, setJobId] = useState(initialJobId ?? ""),
     [editing, setEditing] = useState(false),
     [saving, setSaving] = useState(false),
     [error, setError] = useState("");
   const [draft, setDraft] = useState({ title: "", summary: "", content: "" });
   const job =
     jobs.find((j) => j.id === jobId) ??
-    jobs.find(
-      (j) =>
-        j.kind === "archive" &&
-        j.status === "running" &&
-        (j.result as any)?.conversationId === conversation.id,
-    );
+    (!jobId && !messageIds?.length
+      ? jobs.find(
+          (j) =>
+            j.kind === "archive" &&
+            j.status === "running" &&
+            (j.result as any)?.conversationId === conversation.id,
+        )
+      : undefined);
   const load = (p: KnowledgeProposal) => {
     setProposal(p);
     setTarget(p.targetArticleId ?? "new");
@@ -66,7 +74,15 @@ export default function ArchiveDialog({
       .then((data) => {
         if (cancelled) return;
         setArticles(data.articles);
-        const pending = data.proposals.find((p) => p.status === "draft");
+        const pending =
+          !initialJobId &&
+          data.proposals.find(
+            (p) =>
+              p.status === "draft" &&
+              (!messageIds?.length ||
+                (p.messageIds.length === messageIds.length &&
+                  p.messageIds.every((id) => messageIds.includes(id)))),
+          );
         if (pending) load(pending);
       })
       .catch(notify);
@@ -98,7 +114,7 @@ export default function ArchiveDialog({
       setError("");
       const next = await post<Job>(
         `/conversations/${conversation.id}/knowledge`,
-        { target, instructions },
+        { target, instructions, messageIds },
       );
       setJobId(next.id);
       onJob(next);
@@ -138,7 +154,12 @@ export default function ArchiveDialog({
           </span>
           <div>
             <h2 id="archive-title">将对话沉淀为知识</h2>
-            <p>提炼结论、匹配已有知识、去重合并，保留来源与历史修订。</p>
+            <p>
+              {messageIds?.length
+                ? "已选择 " + messageIds.length + " 条消息。"
+                : ""}
+              提炼结论、匹配已有知识、去重合并，保留来源与历史修订。
+            </p>
           </div>
           <button aria-label="关闭知识沉淀" onClick={onClose}>
             <X size={18} />

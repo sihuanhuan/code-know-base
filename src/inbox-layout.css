@@ -1,0 +1,112 @@
+.ops-workspace .ops-tabs {
+  border-color: var(--line);
+  padding-inline: 18px;
+}
+.ops-workspace .ops-tabs button {
+  color: #556988;
+  font-size: 13px;
+  padding: 10px 1px;
+  min-height: 40px;
+}
+.ops-workspace .ops-tabs button[aria-selected="true"] {
+  color: var(--blue);
+  border-color: var(--blue);
+}
+.ops-workspace .ops-tabs b {
+  font-size: 11px;
+}
+.ops-workspace .ops-scroll {
+  padding: 14px 18px;
+}
+.ops-scroll .ops-section-heading {
+  justify-content: start;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.ops-scroll .ops-section-heading h3 {
+  font-size: 13px;
+  color: #384e68;
+}
+.inbox-filter {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.inbox-filter button,
+.inbox-clear button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  padding: 6px 10px;
+  border-radius: 4px;
+  color: #536a86;
+}
+.inbox-filter button[aria-pressed="true"],
+.inbox-filter button:hover:not(:disabled) {
+  color: var(--blue);
+  background: #edf4ff;
+}
+.inbox-clear button {
+  color: var(--blue);
+  margin: auto;
+}
+.ops-workspace .inbox-card {
+  padding: 10px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  margin-bottom: 0;
+}
+.ops-workspace .inbox-card:hover {
+  background: #f8fbff;
+}
+.ops-workspace .inbox-card strong,
+.ops-workspace .today-view h3 {
+  font-size: 13px;
+  color: #374f6b;
+}
+.ops-workspace .inbox-card p,
+.ops-workspace .today-line strong {
+  font-size: 12px;
+  color: #526984;
+}
+.ops-workspace .inbox-card small,
+.ops-workspace .inbox-kind,
+.ops-workspace .today-line small {
+  font-size: 11px;
+  color: #677b98;
+}
+.ops-workspace .inbox-card.failure .inbox-kind {
+  color: #af4938;
+}
+.ops-workspace .inbox-card.review .inbox-kind {
+  color: #936922;
+}
+.ops-workspace .inbox-card .button {
+  font-size: 12px;
+}
+.ops-workspace .today-view header button {
+  font-size: 12px;
+  color: var(--blue);
+}
+@media (min-width: 1450px) {
+  .ops-workspace .inbox-card > div:first-child:has(.inbox-kind) {
+    display: grid;
+    grid-template-columns: 100px minmax(240px, 1fr) minmax(350px, 1.7fr) 110px;
+    align-items: center;
+    gap: 18px;
+  }
+  .ops-workspace .inbox-card p,
+  .ops-workspace .inbox-kind,
+  .ops-workspace .inbox-card small {
+    margin: 0;
+  }
+  .ops-workspace .inbox-card p {
+    max-width: 95ch;
+  }
+  .ops-workspace .today-view {
+    gap: 28px 40px;
+  }
+}

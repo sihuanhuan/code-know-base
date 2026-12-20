@@ -1,0 +1,134 @@
+.file-breadcrumb .file-symbol-trigger {
+  flex: none;
+  margin-left: auto;
+  padding: 5px 9px;
+  color: #6885a6;
+}
+.file-symbols {
+  margin: auto;
+  padding: 0;
+  width: min(800px, 92vw);
+  height: min(630px, 85vh);
+  font-size: 12px;
+  color: #3f536e;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.file-symbols[open] {
+  display: flex;
+  flex-direction: column;
+}
+.file-symbols::backdrop {
+  background: rgb(22 36 52/30%);
+}
+.file-symbols header,
+.decl-filters,
+.file-symbols button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #506985;
+}
+.file-symbols header,
+.decl-filters {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.file-symbols small {
+  color: #67809f;
+  font-size: 11px;
+}
+.file-symbols header small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+}
+.file-symbols button {
+  padding: 6px;
+  text-align: left;
+  min-width: 0;
+  font-size: 12px;
+}
+.file-symbols button:hover,
+.file-symbols button[aria-current="true"] {
+  background: #edf4ff;
+  color: var(--blue);
+}
+.decl-filters input,
+.decl-filters select {
+  border: 1px solid var(--line);
+  padding: 5px 7px;
+  font-size: 12px;
+  color: #485d78;
+  border-radius: 4px;
+}
+.decl-filters input {
+  flex: 1;
+  min-width: 40px;
+  border: none;
+}
+.decl-filters small {
+  white-space: nowrap;
+}
+.decl-split {
+  display: grid;
+  grid-template-columns: minmax(0, 41fr) minmax(0, 59fr);
+  flex: 1;
+  min-height: 0;
+}
+.decl-list,
+.decl-preview {
+  overflow: auto;
+  padding: 8px;
+}
+.decl-list {
+  border-right: 1px solid var(--line);
+}
+.decl-list button,
+.decl-preview button {
+  width: 100%;
+  padding: 9px;
+}
+.decl-list button {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.decl-split small {
+  flex: none;
+}
+.decl-split code {
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.decl-preview pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #f6f8fb;
+  padding: 10px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.decl-preview h4 {
+  padding: 10px;
+  color: #657c9a;
+}
+.decl-preview .decl-jump {
+  color: var(--blue);
+}
+@media (max-width: 650px) {
+  .decl-split {
+    grid-template-columns: 100%;
+    grid-template-rows: 42% 58%;
+  }
+  .decl-list {
+    border-bottom: 1px solid var(--line);
+    border-right: 0;
+  }
+  .decl-filters select {
+    max-width: 106px;
+  }
+}

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { excerptWindow } from "../shared/source.ts";
 import { Store } from "./store.ts";
 import { Repositories, safePath } from "./repositories.ts";
 import type {
@@ -22,8 +23,37 @@ export const focusSchema = z.discriminatedUnion("kind", [
     path: z.string().max(1000),
     line: z.number().int().positive(),
     endLine: z.number().int().positive(),
+    anchorLine: z.number().int().positive().optional(),
   }),
 ]);
+
+function codeExcerpt(
+  lines: string[],
+  focus: Extract<ChatFocus, { kind: "code" }>,
+  allowed: number,
+) {
+  const anchor = focus.anchorLine ?? focus.line;
+  if (anchor < focus.line || anchor > focus.endLine)
+    throw new Error("关注行不在代码范围内");
+  const numbered = lines
+    .slice(focus.line - 1, focus.endLine)
+    .map((s, i) => `${focus.line + i}: ${s}`);
+  const excerpt = excerptWindow(
+    numbered,
+    { line: 1, endLine: numbered.length },
+    anchor - focus.line + 1,
+    allowed,
+  );
+  return {
+    range: {
+      ...focus,
+      line: focus.line + excerpt.line - 1,
+      endLine: focus.line + excerpt.endLine - 1,
+    },
+    content: excerpt.content,
+    truncated: excerpt.truncated,
+  };
+}
 
 // Resolve trusted content before starting a job: the browser supplies identities, never source bodies.
 export async function resolveContext(
@@ -40,6 +70,10 @@ export async function resolveContext(
       throw new Error("关注内容属于另一源码版本，请新建对话");
     let title: string, content: string;
     let reviewFlags: ChatAttachment["reviewFlags"];
+    const allowed = Math.min(24000, budget);
+    if (allowed <= 0) throw new Error("关注内容超过上下文预算，请减少附件");
+    let resolved = focus;
+    let truncated = false;
     if (focus.kind === "article") {
       const article = store.get<KnowledgeArticle>("knowledge", focus.articleId);
       if (
@@ -64,28 +98,27 @@ export async function resolveContext(
       safePath(focus.path);
       const lines = (await repos.readSource(snapshot, focus.path)).split("\n");
       if (
+        focus.line < 1 ||
         focus.line > lines.length ||
         focus.endLine < focus.line ||
         focus.endLine > lines.length ||
         focus.endLine - focus.line >= 400
       )
         throw new Error("代码范围无效；每项最多选择 400 行");
-      title = `${focus.path} L${focus.line}–${focus.endLine}`;
-      content = lines
-        .slice(focus.line - 1, focus.endLine)
-        .map((s, i) => `${focus.line + i}: ${s}`)
-        .join("\n");
+      const excerpt = codeExcerpt(lines, focus, allowed);
+      resolved = excerpt.range;
+      truncated = excerpt.truncated;
+      title = `${focus.path} L${resolved.line}–${resolved.endLine}`;
+      content = excerpt.content;
     }
-    const allowed = Math.min(24000, budget);
-    if (allowed <= 0) throw new Error("关注内容超过上下文预算，请减少附件");
     result.push({
       ...(reviewFlags?.length ? { reviewFlags } : {}),
-      focus,
+      focus: resolved,
       title,
       content: content.slice(0, allowed),
       commit: snapshot.commit,
       buildLabel: snapshot.buildLabel,
-      truncated: content.length > allowed,
+      truncated: truncated || content.length > allowed,
     });
     budget -= Math.min(content.length, allowed);
   }

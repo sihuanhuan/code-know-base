@@ -1,0 +1,82 @@
+.git-history {
+  margin: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+  color: #405067;
+  width: min(790px, calc(100vw - 24px));
+  max-height: 85dvh;
+  overflow-wrap: anywhere;
+  padding: 18px;
+  font-size: 13px;
+}
+.git-history::backdrop {
+  background: #1d2c423d;
+}
+.git-history header {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.git-history header button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+}
+.git-history h4 {
+  margin: 18px 0 7px;
+}
+.git-history p {
+  color: #637795;
+}
+.git-history .git-shallow {
+  color: #905c11;
+}
+.git-history code {
+  font-size: 12px;
+  color: #3765b9;
+}
+.git-blame-row,
+.git-history-entry {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 56px 104px minmax(72px, 18%) minmax(0, 1fr);
+  text-align: left;
+  color: #596d86;
+  font-size: 12px;
+  align-items: center;
+  gap: 6px;
+  border-top: 1px solid var(--line);
+  padding: 6px;
+}
+.git-blame-row code:last-child {
+  white-space: pre;
+  color: #344258;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.git-blame-row[aria-current="true"],
+.git-blame-row:hover {
+  background: #edf4ff;
+}
+.git-history-entry {
+  grid-template-columns: 86px minmax(0, 1fr) 25%;
+}
+.git-history-entry small {
+  font-size: 11px;
+  text-align: right;
+}
+@media (max-width: 580px) {
+  .git-blame-row {
+    grid-template-columns: 54px 100px minmax(0, 1fr);
+  }
+  .git-history-entry {
+    grid-template-columns: 80px minmax(0, 1fr);
+  }
+  .git-blame-row code:last-child,
+  .git-history-entry small {
+    grid-column: 1/-1;
+    text-align: left;
+  }
+}

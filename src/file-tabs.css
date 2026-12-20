@@ -1,0 +1,122 @@
+.file-tab.file-tabs {
+  position: relative;
+  padding: 0;
+}
+.file-tabs .file-tab-list {
+  min-width: 0;
+  flex: 1;
+  height: 100%;
+  background: none;
+  border: 0;
+  margin: 0;
+  gap: 0;
+  padding: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.file-tab-list > span {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  border-top: 2px solid transparent;
+  border-right: 1px solid var(--line);
+  height: 100%;
+  color: #75859f;
+}
+.file-tab-list > span.current {
+  color: #425d8c;
+  border-top-color: #7295e3;
+  background: #fff;
+}
+.file-tab-list [role="tab"] {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  padding: 0 10px;
+  gap: 7px;
+  font-size: 11px;
+}
+.file-tab-list [role="tab"] span {
+  overflow: hidden;
+  max-width: 145px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.file-tab-close,
+.file-recent > button {
+  display: grid;
+  place-items: center;
+  color: #7990ad;
+  padding: 0;
+  width: 26px;
+  height: 26px;
+  border-radius: 5px;
+  margin-right: 4px;
+}
+.file-recent {
+  flex: none;
+  border-left: 1px solid var(--line);
+  padding-left: 4px;
+}
+.file-tabs button:hover,
+.file-recent-menu [aria-current],
+.file-recent > [aria-expanded="true"] {
+  color: #406cbf;
+  background: #edf3ff;
+}
+.file-tabs button:focus-visible {
+  outline-offset: -2px;
+}
+.file-recent-menu {
+  position: absolute;
+  right: 3px;
+  top: calc(100% - 2px);
+  z-index: 5;
+  width: min(340px, calc(100% - 6px));
+  max-height: min(340px, 48vh);
+  overflow: auto;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  box-shadow: 0 6px 20px #24417018;
+  background: #fff;
+  color: #496186;
+  font-size: 11px;
+}
+.file-recent-menu header {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 36px;
+  padding: 0 10px;
+  background: #fff;
+  border-bottom: 1px solid var(--line);
+}
+.file-recent-menu button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px;
+}
+.file-recent-menu > button {
+  width: 100%;
+  padding: 9px 11px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.file-recent-menu small {
+  display: block;
+  color: #7387a5;
+  margin-top: 3px;
+}
+@media (max-width: 650px) {
+  .file-tab-close,
+  .file-recent > button {
+    width: 30px;
+    height: 30px;
+  }
+  .file-tab-list [role="tab"] span {
+    max-width: 105px;
+  }
+}

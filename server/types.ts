@@ -1,5 +1,6 @@
 export interface ProjectScope {
   path: string;
+  // Legacy wire name: relative directories or individual tracked files.
   directories: string[];
 }
 export interface ProjectRevision extends ProjectScope {
@@ -82,6 +83,7 @@ export interface Todo {
   body: string;
   source: "user" | "source-comment" | "dsh";
   status: "open" | "in_progress" | "resolved" | "dismissed";
+  acceptedAt?: string | null;
   priority: "high" | "medium" | "low";
   path: string | null;
   line: number | null;
@@ -100,11 +102,13 @@ export interface Message {
 }
 export interface ContextMaterial {
   kind:
+    | "engineering"
     | "focus"
     | "code"
     | "knowledge"
     | "analysis"
     | "relation"
+    | "update"
     | "search"
     | "todo"
     | "patch";
@@ -126,9 +130,6 @@ export interface ContextTrace {
   buildLabel: string;
   createdAt: string;
   promptCharacters: number;
-  estimatedInputTokens: { min: number; max: number };
-  actualInputTokens: null;
-  actualCost: null;
   elapsedMs?: number;
   materials: ContextMaterial[];
   omitted: { reason: string; count: number; examples: string[] }[];
@@ -252,6 +253,7 @@ export type ChatFocus =
       path: string;
       line: number;
       endLine: number;
+      anchorLine?: number;
     };
 export interface ChatAttachment {
   reviewFlags?: { flag: KnowledgeReview["flag"]; reason: string }[];
@@ -263,6 +265,7 @@ export interface ChatAttachment {
   truncated: boolean;
 }
 export interface Conversation {
+  parent?: { id: string; messageId: string };
   id: string;
   repoId: string;
   snapshotId: string;
@@ -331,6 +334,10 @@ export interface KnowledgeArticle {
   content: string;
   references: KnowledgeReference[];
   origin: "dsh" | "user";
+  /** AI provenance stays intact after a human checks or edits the article. */
+  verification?: "ai" | "partial" | "verified";
+  verifiedAt?: string | null;
+  verificationNote?: string;
   status: "fresh" | "stale";
   contextHash: string;
   sessionId: string | null;
@@ -340,6 +347,22 @@ export interface KnowledgeArticle {
     messageIds: string[];
     proposalId: string;
   }[];
+}
+export interface KnowledgeInteractive {
+  id: string;
+  repoId: string;
+  snapshotId: string;
+  articleId: string;
+  seriesId?: string;
+  title: string;
+  summary: string;
+  kind: "url" | "html";
+  url?: string;
+  html?: string;
+  references: KnowledgeReference[];
+  origin: "user" | "dsh";
+  createdAt: string;
+  updatedAt: string;
 }
 export interface KnowledgeProposal {
   id: string;

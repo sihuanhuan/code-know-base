@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest>
+  <remote name="upstream" fetch="https://github.com/torvalds" />
+  <default remote="upstream" revision="refs/tags/v6.12" sync-c="true" sync-tags="false" />
+  <!-- Depth limits history only. Never restrict the checked-out source tree. -->
+  <project name="linux" path="linux" clone-depth="1" />
+</manifest>

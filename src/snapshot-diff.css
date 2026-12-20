@@ -1,0 +1,308 @@
+.snapshot-diff {
+  width: min(1250px, 96vw);
+  height: min(920px, 91dvh);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 10px 34px #1729541a;
+  color: #445879;
+  font-size: 12px;
+}
+.snapshot-diff::backdrop {
+  background: #182a4b55;
+}
+.snapshot-diff > section,
+.diff-body > aside,
+.diff-content {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.diff-toolbar,
+.diff-toolbar strong,
+.diff-versions,
+.diff-versions label,
+.diff-links,
+.diff-links > *,
+.diff-filter,
+.diff-files button,
+.diff-content header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.diff-toolbar,
+.diff-links,
+.diff-content header {
+  padding: 10px 15px;
+  flex: none;
+  border-bottom: 1px solid var(--line);
+}
+.diff-toolbar {
+  gap: 22px;
+}
+.diff-toolbar strong {
+  flex: none;
+  font-size: 14px;
+}
+.diff-toolbar button {
+  display: grid;
+  place-items: center;
+  height: 30px;
+  width: 30px;
+  flex: none;
+  border-radius: 5px;
+}
+.diff-toolbar > button {
+  margin-left: auto;
+}
+.diff-versions,
+.diff-versions label {
+  min-width: 0;
+}
+.diff-versions label {
+  flex: 1;
+}
+.diff-versions span {
+  flex: none;
+}
+.diff-versions select {
+  background: #fcfdff;
+  padding: 6px;
+  min-width: 0;
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font-size: 11px;
+}
+.diff-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(220px, 24%) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.diff-body > aside {
+  background: #fafbfd;
+  border-right: 1px solid var(--line);
+}
+.diff-filter {
+  margin: 12px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: white;
+  color: #7588ab;
+}
+.diff-filter:focus-within {
+  border-color: #88aaf6;
+}
+.diff-filter input {
+  border: 0;
+  box-shadow: none;
+  min-width: 0;
+  padding: 0;
+  flex: 1;
+}
+.diff-files,
+.diff-scroll {
+  overflow: auto;
+  flex: 1;
+}
+.diff-files button {
+  width: 100%;
+  padding: 10px 14px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.diff-files small,
+.diff-links small {
+  flex: none;
+}
+.snapshot-diff button:hover,
+.diff-files [aria-current] {
+  background: #ecf3ff;
+  color: #3162bd;
+}
+.snapshot-diff button:focus-visible {
+  outline-offset: -2px;
+}
+.snapshot-diff .added {
+  color: #248150;
+}
+.snapshot-diff .deleted {
+  color: #ba3e4d;
+}
+.snapshot-diff .modified {
+  color: #906620;
+}
+.diff-content header strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-right: auto;
+}
+.diff-links {
+  overflow: auto;
+  padding-block: 6px;
+  font-size: 11px;
+}
+.diff-links > * {
+  flex: none;
+  white-space: nowrap;
+}
+.diff-links button {
+  color: #3662a5;
+  padding: 5px 10px;
+  border-left: 1px solid var(--line);
+}
+.diff-links button span {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.diff-links small {
+  color: #677b9c;
+}
+.diff-code {
+  width: max-content;
+  min-width: 100%;
+  font:
+    12px/23px "SFMono-Regular",
+    Consolas,
+    monospace;
+  color: #31405a;
+}
+.diff-line {
+  display: grid;
+  grid-template-columns: 56px 56px 1fr;
+  white-space: pre;
+  tab-size: 4;
+}
+.diff-line button,
+.diff-columns span {
+  text-align: right;
+  padding: 0 10px;
+  font-size: 11px;
+  color: #687b95;
+  user-select: none;
+}
+.diff-line code {
+  cursor: pointer;
+  padding-right: 20px;
+}
+.diff-line code span {
+  margin-inline: 10px;
+  user-select: none;
+}
+.diff-line.add {
+  background: #e6f8ed;
+}
+.diff-line.remove {
+  background: #ffecef;
+}
+.diff-line.add button {
+  background: #cbf0d9;
+  color: #247946;
+}
+.diff-line.remove button {
+  background: #ffd9df;
+  color: #a93d51;
+}
+.diff-line:not(.diff-columns):hover {
+  box-shadow: inset 3px 0 #6891ec;
+}
+.diff-line button:hover {
+  text-decoration: underline;
+}
+.diff-columns {
+  position: sticky;
+  top: 0;
+  background: #fafbfd;
+}
+.diff-hunk {
+  display: block;
+  padding-left: 15px;
+  color: #4b6ca6;
+  background: #edf4ff;
+}
+.diff-more {
+  width: 100%;
+  padding: 10px;
+  color: #3162bd;
+}
+.diff-notice {
+  margin: 16px;
+  line-height: 1.8;
+}
+.diff-notice button {
+  color: var(--blue);
+}
+.diff-feedback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  padding: 24px;
+  gap: 8px;
+  color: #677b9c;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .snapshot-diff {
+    height: 96dvh;
+  }
+  .diff-toolbar {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 10px 10px;
+  }
+  .diff-versions {
+    width: 100%;
+    order: 1;
+    gap: 4px;
+  }
+  .diff-versions label {
+    gap: 4px;
+    font-size: 11px;
+  }
+  .diff-versions select {
+    width: 100%;
+  }
+  .diff-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .diff-body > aside {
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    height: auto;
+  }
+  .diff-filter {
+    margin: 6px 10px;
+  }
+  .diff-files {
+    flex: none;
+    max-height: 14dvh;
+  }
+  .diff-files button {
+    padding: 7px 10px;
+    font-size: 11px;
+  }
+  .diff-content header,
+  .diff-links {
+    padding-inline: 10px;
+  }
+  .diff-line {
+    grid-template-columns: 42px 42px 1fr;
+    line-height: 27px;
+  }
+  .diff-line button,
+  .diff-columns span {
+    padding: 0 4px;
+  }
+}

@@ -11,22 +11,31 @@
   },
   "scripts": {
     "dev": "tsx watch server/index.ts",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && node scripts/export-guide.mjs",
+    "demo:record": "npm run build && tsx scripts/demo.ts",
+    "guide:export": "node scripts/export-guide.mjs",
     "start": "tsx server/index.ts --production",
     "test": "tsx --test tests/*.test.ts",
     "test:browser": "playwright test",
+    "backup": "tsx server/backup.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@lezer/cpp": "^1.1.6",
     "@monaco-editor/react": "^4.7.0",
+    "diff": "^8.0.4",
     "dotenv": "^17.2.3",
     "express": "^5.1.0",
     "lucide-react": "^0.468.0",
+    "mdast-util-from-markdown": "^2.1.0",
     "monaco-editor": "^0.58.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "saxes": "^6.0.0",
     "tsx": "^4.21.0",
+    "unist-util-visit": "^5.2.0",
     "zod": "^4.1.13"
   },
   "devDependencies": {

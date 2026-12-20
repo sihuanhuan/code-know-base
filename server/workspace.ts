@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { Store, hash, id, now } from "./store.ts";
-import { Knowledge } from "./knowledge.ts";
+import { Knowledge, knowledgeTopics } from "./knowledge.ts";
 import { articleLinks } from "./context.ts";
 import { safePath } from "./repositories.ts";
+import { isCandidate } from "../shared/todos.ts";
 import type {
   WorkspaceTarget,
   Watch,
@@ -260,17 +261,19 @@ export class Workspace {
       });
     }
     for (const todo of this.store.todos(snapshot.repoId)) {
+      const followed = follows.has(`todo:${todo.id}`);
       if (
         todo.snapshotId === snapshot.id ||
         !todo.path ||
         !changed.has(todo.path) ||
+        (!followed && todo.source === "source-comment" && isCandidate(todo)) ||
         ["resolved", "dismissed"].includes(todo.status)
       )
         continue;
       impacts.push({
         target: { kind: "todo", todoId: todo.id },
         title: todo.title,
-        followed: follows.has(`todo:${todo.id}`),
+        followed,
         reasons: [
           "问题所在文件已变化；需重新判断是否仍可复现，不能据此自动判定已修复。",
         ],
@@ -490,11 +493,12 @@ export class Workspace {
         updateId: update.id,
         snapshotId: update.snapshotId,
       });
+    const follows = new Set(this.watches(repoId).map((w) => w.objectKey));
     for (const todo of this.store
       .todos(repoId)
       .filter(
         (t) =>
-          t.source !== "user" && ["open", "in_progress"].includes(t.status),
+          isCandidate(t) && (t.source === "dsh" || follows.has(`todo:${t.id}`)),
       ))
       items.push({
         id: `todo:${todo.id}`,
@@ -664,7 +668,7 @@ export class Workspace {
       todos.map((t) => ({
         id: t.id,
         title: t.title,
-        detail: `${{ open: "待处理", in_progress: "处理中", resolved: "已解决", dismissed: "已忽略" }[t.status]} · 同一版本的源码范围或当前问题`,
+        detail: `${isCandidate(t) ? "待复核候选" : { open: "待处理", in_progress: "处理中", resolved: "已解决", dismissed: "已忽略" }[t.status]} · 同一版本的源码范围或当前问题`,
         target: { kind: "todo", todoId: t.id },
       })),
     );
@@ -763,7 +767,12 @@ export class Workspace {
       ).length;
     const articles = this.knowledge
       .list(repoId)
-      .filter((a) => a.snapshotId === snapshot?.id && a.topic !== "note");
+      .filter((a) => a.snapshotId === snapshot?.id);
+    const notes = articles.filter((a) => a.topic === "note").length;
+    const topics = new Set(
+      articles.filter((a) => a.topic !== "note").map((a) => a.topic),
+    );
+    const stale = articles.filter((a) => a.status === "stale").length;
     const check = snapshot
       ? this.store.get<{
           id: string;
@@ -778,7 +787,7 @@ export class Workspace {
     const steps: WorkspaceOverview["onboarding"]["steps"] = [
       {
         key: "sync",
-        title: "源码已同步",
+        title: "源码同步",
         status: snapshot ? "ready" : "pending",
         detail: snapshot
           ? snapshot.repoSync
@@ -789,7 +798,7 @@ export class Workspace {
       },
       {
         key: "index",
-        title: "代码已索引",
+        title: "代码索引",
         status: snapshot?.indexedFiles ? "ready" : "pending",
         detail: snapshot
           ? `${snapshot.indexedFiles} 个已索引文件 / ${snapshot.files.length} 个快照文件 · ${symbols.length} 个文本符号`
@@ -798,7 +807,7 @@ export class Workspace {
       },
       {
         key: "semantic",
-        title: "可语义导航",
+        title: "语义导航",
         status: semantic
           ? "ready"
           : snapshot?.compileDb
@@ -815,7 +824,7 @@ export class Workspace {
       },
       {
         key: "analysis",
-        title: "函数已分析",
+        title: "函数讲解",
         status:
           symbols.length && fresh === symbols.length
             ? "ready"
@@ -827,14 +836,14 @@ export class Workspace {
       },
       {
         key: "knowledge",
-        title: "知识已形成",
+        title: "知识沉淀",
         status:
-          articles.length >= 4 && articles.every((a) => a.status === "fresh")
+          knowledgeTopics.every((topic) => topics.has(topic)) && !stale
             ? "ready"
             : articles.length
               ? "partial"
               : "pending",
-        detail: `${articles.length}/4 篇主题文章；${articles.filter((a) => a.status === "stale").length} 篇待更新，函数分析与主题知识分开执行`,
+        detail: `${topics.size}/${knowledgeTopics.length} 篇主题文章 · ${notes} 篇笔记 · ${stale} 篇待更新`,
         action: articles.length ? "打开知识库" : "沉淀主题知识",
       },
     ];

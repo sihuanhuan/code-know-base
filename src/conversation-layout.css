@@ -1,0 +1,157 @@
+.chat-workspace .chat-history .library-heading,
+.chat-workspace .chat-context {
+  height: 40px;
+  min-height: 40px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line);
+  color: #476181;
+  font-size: 12px;
+}
+.chat-workspace .chat-context .context-build,
+.chat-workspace .history-label,
+.chat-workspace .history-item small {
+  font-size: 11px;
+  color: #66768d;
+}
+.chat-workspace .history-item {
+  padding: 8px 14px;
+}
+.chat-workspace .history-item strong {
+  font-size: 13px;
+  color: #344a68;
+}
+.history-snippet {
+  display: block;
+  margin: 3px 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #475c79;
+  font-size: 12px;
+}
+.chat-workspace .full-chat {
+  background: white;
+}
+.chat-workspace .chat-context-actions button,
+.chat-workspace .chat-knowledge-link,
+.chat-workspace .focus-toolbar button {
+  color: var(--blue);
+  font-size: 12px;
+}
+.chat-workspace .chat-context-actions button:disabled,
+.chat-workspace .focus-toolbar button:disabled {
+  color: #8291a8;
+}
+.chat-workspace .thread-author {
+  font-size: 13px;
+  color: #415877;
+}
+.chat-workspace .thread-message {
+  margin-bottom: 20px;
+}
+.chat-workspace .thread-message .markdown {
+  font-size: 14px;
+  line-height: 1.8;
+  color: #304661;
+  overflow-wrap: anywhere;
+}
+.chat-workspace .thread-message.user .markdown {
+  border: 0;
+  border-radius: 5px;
+}
+.chat-workspace .full-chat-composer {
+  border-color: var(--line);
+  border-radius: 8px;
+  padding: 10px 14px;
+}
+.chat-workspace .full-chat-composer:focus-within {
+  border-color: var(--blue);
+}
+.chat-workspace .full-chat-composer textarea {
+  font-size: 14px;
+  color: #354a66;
+}
+.chat-workspace .focus-attachments,
+.chat-workspace .chat-bottom-note,
+.chat-workspace .composer-bottom > span,
+.chat-workspace .focus-attachments > p {
+  font-size: 11px;
+  color: #63738b;
+}
+.chat-workspace .chat-welcome h2 {
+  font-size: 16px;
+  color: #374b67;
+  text-align: left;
+  margin: 0 0 16px;
+}
+.chat-workspace .chat-welcome .chat-suggestions {
+  margin: 0;
+  gap: 0;
+  grid-template-columns: 1fr;
+}
+.chat-workspace .chat-suggestions button {
+  border-radius: 0;
+  border-width: 0 0 1px;
+  border-color: var(--line);
+  color: #4e647e;
+  font-size: 13px;
+  padding: 12px 4px;
+}
+.chat-workspace .chat-suggestions button:hover {
+  color: var(--blue);
+}
+.thread-outline {
+  display: none;
+}
+@media (min-width: 1450px) {
+  .chat-full .chat-history {
+    width: 300px;
+  }
+  .chat-full .thread-outline {
+    display: flex;
+    flex-direction: column;
+    width: 280px;
+    border-left: 1px solid var(--line);
+    min-height: 0;
+    overflow: auto;
+  }
+  .thread-outline strong {
+    display: flex;
+    align-items: center;
+    min-height: 40px;
+    padding: 0 16px;
+    border-bottom: 1px solid var(--line);
+    font-size: 12px;
+    color: #415877;
+  }
+  .thread-outline button {
+    padding: 10px 16px;
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    color: #405777;
+    font-size: 12px;
+    text-align: left;
+  }
+  .thread-outline button:hover {
+    color: var(--blue);
+    background: #f7f9fb;
+  }
+  .thread-outline button span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .thread-outline small {
+    font-size: 10px;
+    color: #61809a;
+  }
+  .chat-full .conversation-thread,
+  .chat-full .full-chat-bottom {
+    max-width: 1030px;
+    padding-inline: 24px;
+  }
+  .chat-full .chat-welcome {
+    width: min(100%, 780px);
+  }
+}

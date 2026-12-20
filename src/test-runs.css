@@ -1,0 +1,135 @@
+.test-runs,
+.tr-empty {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 16px;
+  font-size: 13px;
+  color: #334966;
+}
+.tr-empty {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 14px;
+  color: #70829c;
+}
+.tr-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-height: 40px;
+  margin-bottom: 8px;
+}
+.tr-actions h3,
+.tr-actions strong:first-child {
+  margin: 0 auto 0 0;
+}
+.tr-actions h3 {
+  font-size: 15px;
+}
+.tr-actions select {
+  max-width: 100%;
+}
+.tr-config {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+  gap: 14px;
+}
+.tr-config label {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  color: #536982;
+  min-width: 0;
+}
+.test-runs select,
+.test-runs input:not([hidden]),
+.test-runs textarea {
+  background: #fff;
+  color: #384966;
+  font: inherit;
+  line-height: 1.6;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 7px;
+}
+.test-runs textarea {
+  width: 100%;
+  resize: vertical;
+  margin-bottom: 10px;
+}
+.tr-baseline,
+.tr-confirm {
+  background: #f5f8fc;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+  padding: 12px;
+  font-size: 12px;
+}
+.tr-confirm {
+  background: #fff7e9;
+}
+.tr-case {
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.tr-case summary {
+  cursor: pointer;
+  padding: 8px 6px;
+  line-height: 1.8;
+}
+.tr-case summary code,
+.tr-case summary small {
+  color: #687d9b;
+  font-size: 11px;
+  margin: 0 12px;
+}
+.tr-case summary [data-status] {
+  float: right;
+  color: #667c93;
+  font-size: 12px;
+}
+.tr-case summary [data-status="PASS"] {
+  color: #13775f;
+}
+.tr-case summary [data-status="FAIL"],
+.tr-case summary [data-status="ERROR"] {
+  color: #b33636;
+}
+.tr-body {
+  padding: 0 12px 16px;
+}
+.tr-body p,
+.tr-body li {
+  white-space: pre-wrap;
+  line-height: 1.65;
+}
+.tr-body p {
+  color: #697f99;
+  margin: 3px 0 9px;
+}
+.tr-body a {
+  color: var(--blue);
+  display: block;
+}
+.tr-actions label {
+  cursor: pointer;
+}
+@media (max-width: 680px) {
+  .test-runs {
+    padding: 10px;
+  }
+  .tr-body {
+    padding: 0;
+  }
+  .tr-actions {
+    gap: 6px;
+  }
+  .tr-case summary code {
+    margin: 0 5px;
+  }
+}

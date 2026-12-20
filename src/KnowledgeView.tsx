@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useMemo, useRef, useDeferredValue } from "react";
 import {
   BookOpen,
   Search,
@@ -15,9 +15,37 @@ import {
   Download,
   Pencil,
   ClipboardCheck,
+  PanelRight,
+  BarChart3,
+  Waypoints,
+  ListTree,
+  Network,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Star,
+  Trash2,
 } from "lucide-react";
+import KnowledgeTree from "./KnowledgeTree";
+import { ArticleOutline, KnowledgeRelations } from "./KnowledgeRelations";
+import { articleIndex, documentLinks, sameVersion } from "./knowledgeLinks";
+import "./knowledge-reader.css";
+import {
+  FolderDestination,
+  FolderFilter,
+  useLibraryFolders,
+  inFolder,
+} from "./LibraryFolders";
 import { api, post } from "./api";
 import Md from "./MarkdownView";
+import {
+  extractVisuals,
+  visualBlock,
+  visualExamples,
+} from "../shared/knowledge-visual";
+import EvidencePanel from "./EvidencePanel";
+import KnowledgeInteractivePanel, {
+  interactiveViewUrl,
+} from "./KnowledgeInteractivePanel";
 import { readSession, useStoredState, useReadingScroll } from "./reading";
 import type {
   Repo,
@@ -25,6 +53,7 @@ import type {
   CodeSymbol,
   Job,
   KnowledgeArticle,
+  KnowledgeInteractive,
   ChatFocus,
   KnowledgeReview,
 } from "../server/types";
@@ -67,6 +96,7 @@ type Props = {
   ) => void;
   onAsk: (question: string, snapshotId: string, context?: ChatFocus[]) => void;
   onInspect?: (articleId: string) => void;
+  onCompare?: (baseId: string, snapshotId: string, path: string) => void;
   onChanged?: () => void;
   reviewVersion?: number;
   onReading?: (articleId: string, focus: ChatFocus) => void;
@@ -87,10 +117,20 @@ export default function KnowledgeView({
   onConversation,
   onReading,
   onInspect,
+  onCompare,
   onChanged,
   reviewVersion,
 }: Props) {
   const opened = useRef("");
+  const [directory, setDirectory] = useStoredState("library.directory", true);
+  const [outline, setOutline] = useStoredState(
+    "library.outline",
+    window.innerWidth >= 1550,
+  );
+  const [graph, setGraph] = useState("");
+  const folders = useLibraryFolders(repo.id, snapshot.id);
+  const foldersReady = !!folders.data || !!folders.failed;
+  const [preview, setPreview] = useStoredState("library.preview", true);
   const [articles, setArticles] = useState<KnowledgeArticle[]>([]),
     [tab, setTab] = useStoredState<"topics" | "functions">(
       `library.${repo.id}.${snapshot.id}.tab`,
@@ -119,6 +159,9 @@ export default function KnowledgeView({
     [selectedExcerpt, setSelectedExcerpt] = useState(""),
     [linkError, setLinkError] = useState("");
   const [reviews, setReviews] = useState<KnowledgeReview[]>([]);
+  const [interactiveItems, setInteractiveItems] = useState<KnowledgeInteractive[]>([]);
+  const [interactiveEditor, setInteractiveEditor] = useState(false);
+  const [sideInteractive, setSideInteractive] = useState<KnowledgeInteractive | null>(null);
   const articleScroll = useRef<HTMLDivElement>(null);
   const readingCallback = useRef(onReading);
   readingCallback.current = onReading;
@@ -132,9 +175,53 @@ export default function KnowledgeView({
       title: string;
       summary: string;
       content: string;
+      folder?: string;
     } | null>(`note.${repo.id}.${snapshot.id}`, null),
     [saving, setSaving] = useState(false),
     [loading, setLoading] = useState(true);
+  const previewText = useDeferredValue(editor?.content ?? "");
+  const noteBody = useRef<HTMLTextAreaElement>(null);
+  function insertVisual(kind: keyof typeof visualExamples) {
+    if (!editor || !noteBody.current) return;
+    const position = noteBody.current.selectionEnd;
+    const insert =
+      (position ? "\n\n" : "") + visualBlock(visualExamples[kind]) + "\n\n";
+    const content =
+      editor.content.slice(0, position) +
+      insert +
+      editor.content.slice(position);
+    setEditor({ ...editor, content });
+    setPreview(true);
+    requestAnimationFrame(() => {
+      const body = noteBody.current;
+      if (!body) return;
+      body.focus();
+      body.setSelectionRange(
+        position + insert.length,
+        position + insert.length,
+      );
+      const panel = body.closest(".note-split")?.querySelector(".note-live");
+      if (panel) panel.scrollTop = panel.scrollHeight;
+    });
+  }
+  const [bases, setBases] = useState<KnowledgeArticle[]>([]);
+  useEffect(() => {
+    if (!editorOpen || !editor?.articleId) {
+      setBases([]);
+      return;
+    }
+    let cancelled = false;
+    void api<KnowledgeArticle[]>(
+      "/knowledge/" + editor.articleId + "/revisions",
+    )
+      .then((rows) => {
+        if (!cancelled) setBases(rows);
+      })
+      .catch(notify);
+    return () => {
+      cancelled = true;
+    };
+  }, [editorOpen, editor?.articleId]);
   const completed = jobs
     .filter((j) => j.repoId === repo.id && j.status !== "running")
     .map((j) => `${j.id}:${j.status}`)
@@ -160,6 +247,7 @@ export default function KnowledgeView({
         .filter(
           (a) =>
             (scope === "all" || a.snapshotId === snapshot.id) &&
+            inFolder(folders.pathOf(a.seriesId), folders.filter) &&
             `${a.title} ${a.summary} ${a.content}`
               .toLowerCase()
               .includes(query.toLowerCase()),
@@ -171,10 +259,15 @@ export default function KnowledgeView({
             topicOrder[a.topic] - topicOrder[b.topic] ||
             b.createdAt.localeCompare(a.createdAt),
         ),
-    [articles, scope, snapshot.id, query],
+    [articles, scope, snapshot.id, query, folders.data, folders.filter],
   );
   useEffect(() => {
-    if (!initialArticleId || opened.current === initialArticleId) return;
+    if (
+      !foldersReady ||
+      !initialArticleId ||
+      opened.current === initialArticleId
+    )
+      return;
     let cancelled = false;
     setLinkError("");
     void api<KnowledgeArticle>(`/knowledge/${initialArticleId}`)
@@ -185,6 +278,8 @@ export default function KnowledgeView({
         setEditorOpen(false);
         setLinkedArticle(article);
         setTab("topics");
+        if (!inFolder(folders.pathOf(article.seriesId), folders.filter))
+          folders.setChoice("");
         setQuery("");
         setScope(article.snapshotId === snapshot.id ? "current" : "all");
         setSelectedId(article.seriesId);
@@ -197,7 +292,7 @@ export default function KnowledgeView({
     return () => {
       cancelled = true;
     };
-  }, [initialArticleId, repo.id]);
+  }, [initialArticleId, repo.id, foldersReady]);
   const functions = symbols.filter((s) =>
     `${s.name} ${s.path} ${s.brief ?? ""} ${s.detail ?? ""}`
       .toLowerCase()
@@ -219,9 +314,47 @@ export default function KnowledgeView({
     linkedArticle.seriesId === active?.seriesId
       ? linkedArticle
       : active);
+  const currentIndex = useMemo(
+    () => (article ? articleIndex(sameVersion(article, articles)) : null),
+    [article, articles],
+  );
+  const body = useMemo(
+    () =>
+      article && currentIndex && article.content.includes("[[")
+        ? documentLinks(article, currentIndex).markdown
+        : (article?.content ?? ""),
+    [article, currentIndex],
+  );
+  const visualCount = useMemo(() => {
+    if (!article) return 0;
+    try {
+      return extractVisuals(article.content).length;
+    } catch {
+      return 0;
+    }
+  }, [article]);
+  const showGraph = !!article && graph === article.id;
+  const verification = article
+    ? article.verification ?? (article.origin === "user" ? "verified" : "ai")
+    : "ai";
+  useEffect(() => setGraph(""), [article?.id, editorOpen]);
+  const selectArticle = (next: KnowledgeArticle) => {
+    setTab("topics");
+    if (!filtered.some((a) => a.seriesId === next.seriesId)) {
+      setQuery("");
+      folders.setChoice("");
+      if (next.snapshotId !== snapshot.id) setScope("all");
+    }
+    setSelectedId(next.seriesId);
+    setRevisionId(next.id);
+    setLinkedArticle(next);
+    setEditorOpen(false);
+    setGraph("");
+  };
   useEffect(() => {
     if (!article) {
       setReviews([]);
+      setInteractiveItems([]);
       return;
     }
     let cancelled = false;
@@ -234,6 +367,26 @@ export default function KnowledgeView({
       cancelled = true;
     };
   }, [article?.id, reviewVersion]);
+  useEffect(() => {
+    if (!article) return;
+    let cancelled = false;
+    void api<KnowledgeInteractive[]>(`/knowledge/${article.id}/interactive`)
+      .then((rows) => {
+        if (!cancelled) setInteractiveItems(rows);
+      })
+      .catch(notify);
+    return () => {
+      cancelled = true;
+    };
+  }, [article?.id]);
+  useEffect(() => {
+    if (!sideInteractive) return;
+    const close = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSideInteractive(null);
+    };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [sideInteractive]);
   useEffect(() => {
     setRevisions([]);
     if (!active) return;
@@ -254,11 +407,19 @@ export default function KnowledgeView({
       : symbol
         ? `symbol.${snapshot.id}.${symbol.id}`
         : "",
+    // Revisions can resolve while the deep link is still showing a placeholder.
+    !(editor && editorOpen) &&
+      !linkError &&
+      (!initialArticleId || opened.current === initialArticleId),
   );
   useEffect(() => setSelectedExcerpt(""), [article?.id]);
   useEffect(() => {
     // Wait for a requested revision to resolve before updating the URL or global focus.
-    if (initialArticleId && opened.current !== initialArticleId) return;
+    if (
+      !foldersReady ||
+      (initialArticleId && opened.current !== initialArticleId)
+    )
+      return;
     if (
       article &&
       (!revisionId ||
@@ -282,11 +443,58 @@ export default function KnowledgeView({
         line: symbol.line,
         endLine: Math.min(symbol.endLine, symbol.line + 399),
       });
-  }, [article?.id, selectedExcerpt, symbol?.id, revisions, initialArticleId]);
+  }, [
+    article?.id,
+    selectedExcerpt,
+    symbol?.id,
+    revisions,
+    initialArticleId,
+    foldersReady,
+  ]);
   const generate = (force = false) =>
     void post<Job>(`/snapshots/${snapshot.id}/knowledge`, { force })
       .then(onJob)
       .catch(notify);
+  const setVerification = async (
+    value: "ai" | "partial" | "verified",
+  ) => {
+    if (!article) return;
+    try {
+      const updated = await api<KnowledgeArticle>(`/knowledge/${article.id}/review`, {
+        method: "PATCH",
+        body: { verification: value },
+      });
+      setArticles((prev) =>
+        prev.map((row) => (row.id === updated.id ? updated : row)),
+      );
+      setLinkedArticle(updated);
+    } catch (error) {
+      notify(error);
+    }
+  };
+  const removeArticle = async () => {
+    if (!article) return;
+    const count = revisions.length || 1;
+    if (
+      !window.confirm(
+        `删除知识文档“${article.title}”？这会同时删除 ${count} 个历史修订和关联交互网页，无法撤销。`,
+      )
+    )
+      return;
+    try {
+      await api(`/knowledge/${article.id}`, { method: "DELETE" });
+      setArticles((prev) => prev.filter((row) => row.seriesId !== article.seriesId));
+      setLinkedArticle(null);
+      setSelectedId("");
+      setRevisionId("");
+      setInteractiveItems([]);
+      setInteractiveEditor(false);
+      setSideInteractive(null);
+      onChanged?.();
+    } catch (error) {
+      notify(error);
+    }
+  };
   const createNote = () => {
     if (!editor)
       setEditor({
@@ -294,6 +502,7 @@ export default function KnowledgeView({
         title: "",
         summary: "",
         content: "",
+        folder: folders.folder,
       });
     setEditorOpen(true);
   };
@@ -301,7 +510,17 @@ export default function KnowledgeView({
     if (!editor) return;
     setSaving(true);
     try {
-      const saved = await post<KnowledgeArticle>("/knowledge", editor);
+      const { folder, ...body } = editor;
+      const saved = await post<KnowledgeArticle>("/knowledge", body);
+      if (!editor.articleId && folder) {
+        try {
+          await folders.move(saved.id, folder);
+        } catch (error) {
+          folders.setChoice("");
+          notify(new Error("笔记已保存，目录归类失败。" + String(error)));
+        }
+      } else if (!inFolder(folders.pathOf(saved.seriesId), folders.filter))
+        folders.setChoice("");
       setArticles((prev) => [
         saved,
         ...prev.filter((a) => a.seriesId !== saved.seriesId),
@@ -336,12 +555,29 @@ export default function KnowledgeView({
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   return (
-    <div className="knowledge-workspace">
-      <aside className="knowledge-library">
+    <div className="knowledge-workspace kb-workspace">
+      {!directory && (
+        <button
+          className="kb-show-tree"
+          aria-label="展开知识目录"
+          title="展开知识目录"
+          onClick={() => setDirectory(true)}
+        >
+          <PanelLeftOpen size={16} />
+        </button>
+      )}
+      <aside className="knowledge-library" hidden={!directory}>
         <div className="library-heading">
           <BookOpen size={16} />
           <strong>知识目录</strong>
           <span>{articles.length}</span>
+          <button
+            title="收起知识目录"
+            aria-label="收起知识目录"
+            onClick={() => setDirectory(false)}
+          >
+            <PanelLeftClose size={15} />
+          </button>
         </div>
         <div className="library-tabs">
           <button
@@ -383,66 +619,29 @@ export default function KnowledgeView({
             <option value="all">全部快照 · 含历史知识</option>
           </select>
         )}
+        {tab === "topics" && <FolderFilter folders={folders} />}
         <div className="knowledge-list">
-          {tab === "topics"
-            ? filtered.map((a) => (
-                <button
-                  className={`knowledge-list-item ${active?.id === a.id ? "active" : ""}`}
-                  key={a.id}
-                  onClick={() => {
-                    setSelectedId(a.seriesId);
-                    setRevisionId(a.id);
-                    setLinkedArticle(a);
-                    setEditorOpen(false);
-                  }}
-                >
-                  <span className="knowledge-item-label">
-                    {a.origin === "dsh" ? (
-                      <Sparkles size={12} />
-                    ) : (
-                      <Pencil size={12} />
-                    )}{" "}
-                    {topicNames[a.topic]}
-                    <small>v{a.revision}</small>
-                  </span>
-                  <strong>{a.title}</strong>
-                  <p>{a.summary || a.content.slice(0, 80)}</p>
-                  <span className="knowledge-item-meta">
-                    {a.snapshotId !== snapshot.id
-                      ? `${a.commit.slice(0, 7)} · 历史快照`
-                      : a.status === "stale"
-                        ? "构建上下文已变更 · 待更新"
-                        : a.origin === "user"
-                          ? "个人笔记"
-                          : "AI 生成 · 已定位源码证据"}
-                  </span>
-                </button>
-              ))
-            : functions.map((s) => (
-                <button
-                  className={`knowledge-list-item ${symbol?.id === s.id ? "active" : ""}`}
-                  key={s.id}
-                  onClick={() => setSelectedId(s.id)}
-                >
-                  <span className="knowledge-item-label">
-                    <FileCode2 size={12} />
-                    {s.origin === "dsh"
-                      ? "AI 讲解"
-                      : s.origin === "example"
-                        ? "教学讲解"
-                        : "待分析"}
-                  </span>
-                  <strong>{s.name}</strong>
-                  <p>{s.brief ?? "尚未生成函数知识"}</p>
-                  <span className="knowledge-item-meta">
-                    {s.path.split("/").at(-1)}:{s.line}
-                  </span>
-                </button>
-              ))}
+          <KnowledgeTree
+            treeKey={"library.tree." + repo.id + "." + snapshot.id + "." + tab}
+            entries={tab === "topics" ? filtered : functions}
+            version={snapshot.id}
+            selected={active?.id ?? symbol?.id}
+            pathOf={folders.pathOf}
+            onArticle={selectArticle}
+            onSymbol={(id) => {
+              setSelectedId(id);
+              setEditorOpen(false);
+            }}
+            search={!!query.trim()}
+          />
           {!loading &&
             !(tab === "topics" ? filtered.length : functions.length) && (
               <div className="library-empty">
-                {query ? "没有匹配的知识" : "当前快照尚无主题文章"}
+                {query
+                  ? "没有匹配的知识"
+                  : folders.filter
+                    ? "此目录下暂无文章"
+                    : "当前快照尚无主题文章"}
                 {scope === "current" &&
                   articles.some((a) => a.snapshotId !== snapshot.id) && (
                     <button onClick={() => setScope("all")}>
@@ -478,16 +677,93 @@ export default function KnowledgeView({
             <div className="reader-toolbar">
               <span>
                 <Pencil size={14} />
-                {editor.articleId ? "修订个人笔记" : "新建个人笔记"}
+                {editor.articleId ? "编辑知识文章" : "新建个人笔记"}
               </span>
-              <button
-                onClick={() => setEditorOpen(false)}
-                aria-label="关闭笔记编辑"
-              >
-                <X size={16} />
-              </button>
+              <div>
+                <button
+                  title="插入状态演示"
+                  aria-label="插入状态演示"
+                  onClick={() => insertVisual("steps")}
+                >
+                  <Waypoints size={15} />
+                  状态演示
+                </button>
+                <button
+                  title="插入对比图"
+                  aria-label="插入对比图"
+                  onClick={() => insertVisual("bars")}
+                >
+                  <BarChart3 size={15} />
+                  对比图
+                </button>
+                <button
+                  className="preview-toggle"
+                  title="实时预览"
+                  aria-label="实时预览"
+                  aria-pressed={preview}
+                  onClick={() => setPreview(!preview)}
+                >
+                  <PanelRight size={15} />
+                  预览
+                </button>
+                <button
+                  onClick={() => setEditorOpen(false)}
+                  aria-label="关闭笔记编辑"
+                >
+                  <X size={16} />
+                </button>
+              </div>
             </div>
             <div className="note-editor">
+              {!editor.articleId && (
+                <FolderDestination
+                  folders={folders}
+                  path={editor.folder ?? ""}
+                  onChange={(folder) => setEditor({ ...editor, folder })}
+                />
+              )}
+              {editor.articleId &&
+                bases.some((row) => row.id === editor.articleId) && (
+                  <label className="note-revision">
+                    <History size={13} />
+                    修订底稿
+                    <select
+                      aria-label="修订底稿"
+                      value={editor.articleId}
+                      onChange={(e) => {
+                        const next = bases.find(
+                          (row) => row.id === e.target.value,
+                        );
+                        const current = bases.find(
+                          (row) => row.id === editor.articleId,
+                        );
+                        if (!next || !current) return;
+                        if (
+                          (editor.title !== current.title ||
+                            editor.summary !== current.summary ||
+                            editor.content !== current.content) &&
+                          !window.confirm(
+                            "切换底稿会覆盖未保存的修改。继续切换？",
+                          )
+                        )
+                          return;
+                        setEditor({
+                          articleId: next.id,
+                          snapshotId: next.snapshotId,
+                          title: next.title,
+                          summary: next.summary,
+                          content: next.content,
+                        });
+                      }}
+                    >
+                      {bases.map((row) => (
+                        <option key={row.id} value={row.id}>
+                          v{row.revision} · {formatDate(row.createdAt)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
               <label>
                 标题
                 <input
@@ -510,17 +786,37 @@ export default function KnowledgeView({
                   placeholder="一句话说明内容"
                 />
               </label>
-              <label className="note-body-label">
-                正文 · Markdown
-                <textarea
-                  aria-label="笔记正文"
-                  value={editor.content}
-                  onChange={(e) =>
-                    setEditor({ ...editor, content: e.target.value })
-                  }
-                  placeholder="补充你的理解、设计约束、验证记录或待确认事项…"
-                />
-              </label>
+              <div className="note-split">
+                <label className="note-body-label">
+                  正文 · Markdown
+                  <textarea
+                    ref={noteBody}
+                    aria-label="笔记正文"
+                    value={editor.content}
+                    onChange={(e) =>
+                      setEditor({ ...editor, content: e.target.value })
+                    }
+                    placeholder="补充你的理解、设计约束、验证记录或待确认事项…"
+                  />
+                </label>
+                {preview && (
+                  <section className="note-live" aria-label="笔记预览">
+                    <small>预览 · Markdown</small>
+                    <Md
+                      visualOrigin="draft"
+                      text={previewText}
+                      navigate={(path, line, version, endLine) =>
+                        onNavigate(
+                          path,
+                          line,
+                          version ?? editor.snapshotId,
+                          endLine,
+                        )
+                      }
+                    />
+                  </section>
+                )}
+              </div>
               <div className="note-save">
                 <span>未保存草稿仅在此浏览器恢复。保存后保留文章修订。</span>
                 <button
@@ -540,7 +836,7 @@ export default function KnowledgeView({
                   onClick={() => void save()}
                 >
                   <Save size={14} />
-                  保存笔记
+                  {editor.articleId ? "保存知识文章" : "保存笔记"}
                 </button>
               </div>
             </div>
@@ -573,12 +869,33 @@ export default function KnowledgeView({
         ) : article ? (
           <>
             <div className="reader-toolbar">
-              <span>
-                <BookOpen size={14} />
-                {topicNames[article.topic]}
-                <ChevronRight size={12} />
-                {article.origin === "dsh" ? "AI 沉淀" : "个人笔记"}
-              </span>
+              <div className="kb-tabs">
+                <button aria-pressed={!showGraph} onClick={() => setGraph("")}>
+                  <BookOpen size={14} />
+                  正文
+                </button>
+                <button
+                  aria-pressed={showGraph}
+                  onClick={() => {
+                    setOutline(false);
+                    setGraph(article.id);
+                  }}
+                >
+                  <Network size={14} />
+                  关系图
+                </button>
+                {!showGraph && (
+                  <button
+                    title="正文大纲"
+                    aria-label="正文大纲"
+                    aria-pressed={outline}
+                    onClick={() => setOutline(!outline)}
+                  >
+                    <ListTree size={15} />
+                    大纲
+                  </button>
+                )}
+              </div>
               <div>
                 {onInspect && (
                   <button
@@ -591,27 +908,29 @@ export default function KnowledgeView({
                 <button title="下载 Markdown" onClick={() => download(article)}>
                   <Download size={14} />
                 </button>
-                {article.origin === "user" && (
-                  <button
-                    title="编辑个人笔记"
-                    onClick={() => {
-                      if (editor) {
-                        setEditorOpen(true);
-                        return;
-                      }
-                      setEditor({
-                        articleId: article.id,
-                        snapshotId: article.snapshotId,
-                        title: article.title,
-                        summary: article.summary,
-                        content: article.content,
-                      });
+                <button
+                  title={
+                    article.origin === "user"
+                      ? "编辑个人笔记"
+                      : "编辑知识文章"
+                  }
+                  onClick={() => {
+                    if (editor) {
                       setEditorOpen(true);
-                    }}
-                  >
-                    <Pencil size={14} />
-                  </button>
-                )}
+                      return;
+                    }
+                    setEditor({
+                      articleId: article.id,
+                      snapshotId: article.snapshotId,
+                      title: article.title,
+                      summary: article.summary,
+                      content: article.content,
+                    });
+                    setEditorOpen(true);
+                  }}
+                >
+                  <Pencil size={14} />
+                </button>
                 <button
                   title="围绕这篇知识提问"
                   onClick={() =>
@@ -633,196 +952,307 @@ export default function KnowledgeView({
                 >
                   <MessageSquare size={15} />
                 </button>
+                <button
+                  title="管理交互网页"
+                  aria-label="管理交互网页"
+                  onClick={() => setInteractiveEditor(true)}
+                >
+                  <Waypoints size={14} />
+                </button>
+                <button
+                  title="删除知识文档"
+                  aria-label="删除知识文档"
+                  onClick={() => void removeArticle()}
+                >
+                  <Trash2 size={14} />
+                </button>
               </div>
             </div>
-            <div
-              className="article-scroll"
-              ref={articleScroll}
-              onMouseUp={() => {
-                const selection = window.getSelection();
-                const text = selection?.toString().trim() ?? "";
-                setSelectedExcerpt(
-                  text &&
-                    text.length <= 6000 &&
-                    articleScroll.current?.contains(
-                      selection?.anchorNode ?? null,
-                    ) &&
-                    article.content.includes(text)
-                    ? text
-                    : "",
-                );
-              }}
-            >
-              <article className="knowledge-article">
-                <div className="article-label">
-                  <span>{topicNames[article.topic]}</span>
-                  {repo.demo && <span>教学样例 · 非上游源码</span>}
-                  {article.status === "stale" && (
-                    <span className="stale-text">待更新</span>
-                  )}
-                  {article.snapshotId !== snapshot.id && (
-                    <span className="stale-text">历史快照知识</span>
-                  )}
-                </div>
-                <h2>{article.title}</h2>
-                <p className="article-summary">{article.summary}</p>
-                <div className="article-provenance">
-                  <span>
-                    <Clock3 size={12} />
-                    {formatDate(article.createdAt)}
-                  </span>
-                  <code>{article.commit.slice(0, 12)}</code>
-                  <span>{article.buildLabel}</span>
-                  <label>
-                    <History size={12} />
-                    <select
-                      aria-label="知识修订版本"
-                      value={article.id}
-                      onChange={(e) => setRevisionId(e.target.value)}
-                    >
-                      {(revisions.length ? revisions : [article]).map((a) => (
-                        <option value={a.id} key={a.id}>
-                          v{a.revision}
-                          {a.id === active?.id ? " · 最新修订" : " · 历史修订"}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-                {article.status === "stale" && (
-                  <div className="knowledge-notice">
-                    构建配置已更新，这篇文章保留原有结论，需要重新核对。可点击“重新沉淀”生成新修订。
-                  </div>
-                )}
-                {reviews.some((review) => review.status !== "resolved") && (
-                  <button
-                    className="article-review-notice"
-                    onClick={() => onInspect?.(article.id)}
-                  >
-                    <ClipboardCheck size={15} />
-                    此修订有{" "}
-                    {
-                      reviews.filter((review) => review.status !== "resolved")
-                        .length
-                    }{" "}
-                    项未完成复核：
-                    {reviews
-                      .filter((review) => review.status !== "resolved")
-                      .map(
-                        (review) =>
-                          ({
-                            incorrect: "有误",
-                            outdated: "过期",
-                            unverified: "待验证",
-                          })[review.flag],
-                      )
-                      .join("、")}{" "}
-                    · 查看依据与修订流程
-                  </button>
-                )}
-                <Md
-                  text={article.content}
-                  navigate={(path, line, version, endLine) =>
-                    onNavigate(
-                      path,
-                      line,
-                      version ?? article.snapshotId,
-                      endLine,
-                    )
-                  }
-                />
-                {article.references.length > 0 && (
-                  <section className="article-sources">
-                    <h3>
-                      源码证据 <span>{article.references.length}</span>
-                    </h3>
-                    {article.references.map((r, i) => (
-                      <button
-                        key={i}
-                        onClick={() =>
-                          onNavigate(
-                            r.path,
-                            r.line,
-                            article.snapshotId,
-                            r.line + r.evidence.split("\n").length - 1,
-                          )
-                        }
-                      >
-                        <FileCode2 size={13} />
-                        <span>
-                          {r.path}
-                          <small>
-                            L{r.line} · {r.evidence.split("\n")[0]}
-                          </small>
-                        </span>
-                        <ArrowUpRight size={13} />
-                      </button>
-                    ))}
-                  </section>
-                )}
-                {!!article.conversationSources?.length && (
-                  <section className="article-conversations">
-                    <h3>来自对话的知识补充</h3>
-                    {article.conversationSources.map((source) => (
-                      <button
-                        key={source.proposalId}
-                        onClick={() =>
-                          onConversation(
-                            source.conversationId,
-                            article.snapshotId,
-                          )
-                        }
-                      >
-                        <MessageSquare size={13} />
-                        <span>
-                          查看来源对话 · {source.messageIds.length} 条消息
-                        </span>
-                        <ArrowUpRight size={13} />
-                      </button>
-                    ))}
-                  </section>
-                )}
-                <div className="article-end">
-                  <span>
-                    {article.origin === "dsh"
-                      ? "AI 文章供理解与检索，源码证据仍是判断依据。"
-                      : "个人笔记独立保存，不会被自动 AI 更新覆盖。"}
-                  </span>
-                  <button
-                    onClick={() =>
-                      article.origin === "dsh"
-                        ? generate(true)
-                        : onAsk(
-                            `请帮助我核对个人笔记《${article.title}》中的结论。`,
-                            article.snapshotId,
-                            [
-                              {
-                                kind: "article",
-                                snapshotId: article.snapshotId,
-                                articleId: article.id,
-                              },
-                            ],
-                          )
-                    }
-                    disabled={
-                      article.origin === "dsh" &&
-                      (busy || article.snapshotId !== snapshot.id)
-                    }
-                  >
-                    {article.origin === "dsh" ? (
-                      <>
-                        <Sparkles size={12} />
-                        重新沉淀
-                      </>
-                    ) : (
-                      <>
-                        <MessageSquare size={12} />
-                        核对笔记
-                      </>
+            <div className="kb-main">
+              <div
+                className="article-scroll"
+                inert={showGraph}
+                onClick={(e) => {
+                  if (
+                    e.defaultPrevented ||
+                    e.metaKey ||
+                    e.shiftKey ||
+                    e.ctrlKey ||
+                    e.altKey
+                  )
+                    return;
+                  const a = (e.target as Element).closest("a");
+                  if (
+                    !a ||
+                    a.origin !== location.origin ||
+                    a.pathname !== "/knowledge"
+                  )
+                    return;
+                  const params = new URL(a.href).searchParams;
+                  const target = currentIndex?.ids.get(
+                    params.get("article") ?? "",
+                  );
+                  if (
+                    !target ||
+                    (params.has("snapshot") &&
+                      params.get("snapshot") !== article.snapshotId) ||
+                    (params.has("repo") && params.get("repo") !== repo.id)
+                  )
+                    return;
+                  e.preventDefault();
+                  selectArticle(target);
+                }}
+                ref={articleScroll}
+                onMouseUp={() => {
+                  const selection = window.getSelection();
+                  const text = selection?.toString().trim() ?? "";
+                  setSelectedExcerpt(
+                    text &&
+                      text.length <= 6000 &&
+                      articleScroll.current?.contains(
+                        selection?.anchorNode ?? null,
+                      ) &&
+                      article.content.includes(text)
+                      ? text
+                      : "",
+                  );
+                }}
+              >
+                <article className="knowledge-article">
+                  <div className="article-label">
+                    <span>{topicNames[article.topic]}</span>
+                    {repo.demo && <span>教学样例 · 非上游源码</span>}
+                    {visualCount > 0 && (
+                      <span className="visual-label">
+                        交互演示 · {visualCount}
+                      </span>
                     )}
-                  </button>
-                </div>
-              </article>
+                    {article.status === "stale" && (
+                      <span className="stale-text">待更新</span>
+                    )}
+                    {article.snapshotId !== snapshot.id && (
+                      <span className="stale-text">历史快照知识</span>
+                    )}
+                    <span
+                      className="article-signature"
+                      title={
+                        verification === "verified"
+                          ? "人工校验完成"
+                          : verification === "partial"
+                            ? "部分人工校验"
+                            : "AI 生成，尚未人工校验"
+                      }
+                    >
+                      <button
+                        aria-label="标记为部分人工校验"
+                        onClick={() => void setVerification("partial")}
+                      >
+                        <Star
+                          size={14}
+                          className={verification === "ai" ? "" : "verified"}
+                          fill={verification === "ai" ? "none" : "currentColor"}
+                        />
+                      </button>
+                      <button
+                        aria-label="标记为人工校验完成"
+                        onClick={() => void setVerification("verified")}
+                      >
+                        <Star
+                          size={14}
+                          className={verification === "verified" ? "verified" : ""}
+                          fill={verification === "verified" ? "currentColor" : "none"}
+                        />
+                      </button>
+                      <Star
+                        size={14}
+                        className={verification === "verified" ? "verified" : ""}
+                        fill={verification === "verified" ? "currentColor" : "none"}
+                      />
+                    </span>
+                  </div>
+                  <h2>{article.title}</h2>
+                  <p className="article-summary">{article.summary}</p>
+                  <div className="article-provenance">
+                    <span>
+                      <Clock3 size={12} />
+                      {formatDate(article.createdAt)}
+                    </span>
+                    <code>{article.commit.slice(0, 12)}</code>
+                    <span>{article.buildLabel}</span>
+                    <FolderDestination
+                      folders={folders}
+                      path={folders.pathOf(article.seriesId)}
+                      onChange={(path) =>
+                        void folders.move(article.id, path).catch(notify)
+                      }
+                    />
+                    <label>
+                      <History size={12} />
+                      <select
+                        aria-label="知识修订版本"
+                        value={article.id}
+                        onChange={(e) => setRevisionId(e.target.value)}
+                      >
+                        {(revisions.length ? revisions : [article]).map((a) => (
+                          <option value={a.id} key={a.id}>
+                            v{a.revision}
+                            {a.id === active?.id
+                              ? " · 最新修订"
+                              : " · 历史修订"}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  <EvidencePanel
+                    key={article.id + ":" + repo.currentSnapshot}
+                    articleId={article.id}
+                    onNavigate={onNavigate}
+                    onCompare={onCompare}
+                    onInspect={onInspect}
+                  />
+                  {article.status === "stale" && (
+                    <div className="knowledge-notice">
+                      构建配置已更新，这篇文章保留原有结论，需要重新核对。可点击“重新沉淀”生成新修订。
+                    </div>
+                  )}
+                  {reviews.some((review) => review.status !== "resolved") && (
+                    <button
+                      className="article-review-notice"
+                      onClick={() => onInspect?.(article.id)}
+                    >
+                      <ClipboardCheck size={15} />
+                      此修订有{" "}
+                      {
+                        reviews.filter((review) => review.status !== "resolved")
+                          .length
+                      }{" "}
+                      项未完成复核：
+                      {reviews
+                        .filter((review) => review.status !== "resolved")
+                        .map(
+                          (review) =>
+                            ({
+                              incorrect: "有误",
+                              outdated: "过期",
+                              unverified: "待验证",
+                            })[review.flag],
+                        )
+                        .join("、")}{" "}
+                      · 查看依据与修订流程
+                    </button>
+                  )}
+                  <Md
+                    visualOrigin={article.origin}
+                    text={body}
+                    interactive={interactiveItems}
+                    openInteractive={setSideInteractive}
+                    navigate={(path, line, version, endLine) =>
+                      onNavigate(
+                        path,
+                        line,
+                        version ?? article.snapshotId,
+                        endLine,
+                      )
+                    }
+                  />
+                  <KnowledgeInteractivePanel
+                    articleId={article.id}
+                    forceEditor={interactiveEditor}
+                    onClose={() => setInteractiveEditor(false)}
+                    onArticle={(next) => {
+                      setArticles((prev) => [
+                        next,
+                        ...prev.filter((row) => row.seriesId !== next.seriesId),
+                      ]);
+                      setLinkedArticle(next);
+                      setSelectedId(next.seriesId);
+                      setRevisionId(next.id);
+                    }}
+                  />
+                  {!!article.conversationSources?.length && (
+                    <section className="article-conversations">
+                      <h3>来自对话的知识补充</h3>
+                      {article.conversationSources.map((source) => (
+                        <button
+                          key={source.proposalId}
+                          onClick={() =>
+                            onConversation(
+                              source.conversationId,
+                              article.snapshotId,
+                            )
+                          }
+                        >
+                          <MessageSquare size={13} />
+                          <span>
+                            查看来源对话 · {source.messageIds.length} 条消息
+                          </span>
+                          <ArrowUpRight size={13} />
+                        </button>
+                      ))}
+                    </section>
+                  )}
+                  <div className="article-end">
+                    <span>
+                      {article.origin === "dsh"
+                        ? "AI 文章供理解与检索，源码证据仍是判断依据。"
+                        : "个人笔记独立保存，不会被自动 AI 更新覆盖。"}
+                    </span>
+                    <button
+                      onClick={() =>
+                        article.origin === "dsh"
+                          ? generate(true)
+                          : onAsk(
+                              `请帮助我核对个人笔记《${article.title}》中的结论。`,
+                              article.snapshotId,
+                              [
+                                {
+                                  kind: "article",
+                                  snapshotId: article.snapshotId,
+                                  articleId: article.id,
+                                },
+                              ],
+                            )
+                      }
+                      disabled={
+                        article.origin === "dsh" &&
+                        (busy || article.snapshotId !== snapshot.id)
+                      }
+                    >
+                      {article.origin === "dsh" ? (
+                        <>
+                          <Sparkles size={12} />
+                          重新沉淀
+                        </>
+                      ) : (
+                        <>
+                          <MessageSquare size={12} />
+                          核对笔记
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </article>
+              </div>
+              {outline && !showGraph && (
+                <ArticleOutline
+                  key={article.id}
+                  container={articleScroll}
+                  close={() => setOutline(false)}
+                  inactive={showGraph}
+                />
+              )}
+              {showGraph && (
+                <KnowledgeRelations
+                  key={article.id}
+                  article={article}
+                  articles={articles}
+                  revisions={revisions}
+                  onArticle={selectArticle}
+                  onNavigate={onNavigate}
+                  close={() => setGraph("")}
+                />
+              )}
             </div>
           </>
         ) : symbol ? (
@@ -944,6 +1374,41 @@ export default function KnowledgeView({
               整个范围的函数分析完成后，也会自动沉淀主题知识。
             </small>
           </div>
+        )}
+        {sideInteractive && (
+          <>
+            <button
+              className="knowledge-interactive-backdrop"
+              aria-label="关闭侧边交互网页"
+              onClick={() => setSideInteractive(null)}
+            />
+            <aside className="knowledge-interactive-side" aria-label="侧边交互网页">
+            <header>
+              <strong>{sideInteractive.title}</strong>
+              <button
+                title="关闭侧边交互网页"
+                aria-label="关闭侧边交互网页"
+                onClick={() => setSideInteractive(null)}
+              >
+                <X size={14} />
+              </button>
+            </header>
+            {sideInteractive.kind === "html" ? (
+              <iframe
+                className="knowledge-interactive-frame"
+                sandbox="allow-scripts"
+                src={interactiveViewUrl(sideInteractive.id)}
+                title={sideInteractive.title}
+              />
+            ) : (
+              <iframe
+                className="knowledge-interactive-frame"
+                src={sideInteractive.url}
+                title={sideInteractive.title}
+              />
+            )}
+            </aside>
+          </>
         )}
       </section>
     </div>

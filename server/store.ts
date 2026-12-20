@@ -90,6 +90,35 @@ export class Store {
     const q = this.db.prepare("INSERT OR REPLACE INTO symbols VALUES(?,?,?)");
     for (const s of symbols) q.run(snapshot, s.id, JSON.stringify(s));
   }
+  private putIndex(snapshot: string, symbols: CodeSymbol[], edges: Edge[]) {
+    this.putSymbols(snapshot, symbols);
+    const e = this.db.prepare("INSERT INTO edges VALUES(?,?)");
+    for (const edge of edges) e.run(snapshot, JSON.stringify(edge));
+  }
+  upgradeIndex(
+    snapshot: string,
+    kind: string,
+    index?: { symbols: CodeSymbol[]; edges: Edge[] },
+  ) {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      if (index) {
+        this.db.prepare("DELETE FROM edges WHERE snapshot=?").run(snapshot);
+        this.db.prepare("DELETE FROM symbols WHERE snapshot=?").run(snapshot);
+        this.putIndex(snapshot, index.symbols, index.edges);
+      }
+      // UPDATE preserves rowid, which determines snapshot history order.
+      this.db
+        .prepare(
+          "UPDATE records SET data=json_set(data,'$.indexKind',?) WHERE kind='snapshot' AND id=?",
+        )
+        .run(kind, snapshot);
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+  }
   publish(
     repo: Repo,
     snapshot: Snapshot,
@@ -107,9 +136,7 @@ export class Store {
         q.run(snapshot.id, f.path, f.content, f.hash);
         fts.run(snapshot.id, f.path, f.content);
       }
-      this.putSymbols(snapshot.id, symbols);
-      const e = this.db.prepare("INSERT INTO edges VALUES(?,?)");
-      for (const edge of edges) e.run(snapshot.id, JSON.stringify(edge));
+      this.putIndex(snapshot.id, symbols, edges);
       this.put("snapshot", snapshot);
       this.put("repo", {
         ...(this.repo(repo.id) ?? repo),
@@ -128,24 +155,27 @@ export class Store {
     prefix = prefix.replace(/\/$/, "");
     const scope = "(?='' OR path=? OR substr(path,1,length(?)+1)=?||'/')";
     const scopeArgs = [prefix, prefix, prefix, prefix];
+    // FTS trigram cannot match two Han characters. Filter these in SQLite
+    // without materializing every source file in Node for each keystroke.
+    const shortHan = /^\p{Script=Han}{1,2}$/u.test(needle);
     const eligible =
       needle.length >= 3
         ? this.db
             .prepare(
               `SELECT path,content FROM search_index WHERE snapshot=? AND search_index MATCH ? AND ${scope} LIMIT 400`,
             )
-            .all(
+            .iterate(
               snapshot,
               '"' + needle.replaceAll('"', '""') + '"',
               ...scopeArgs,
             )
         : this.db
             .prepare(
-              `SELECT path,content FROM files WHERE snapshot=? AND ${scope}`,
+              `SELECT path,content FROM files WHERE snapshot=? AND ${scope}${shortHan ? " AND instr(content,?) > 0" : ""}`,
             )
-            .all(snapshot, ...scopeArgs);
+            .iterate(snapshot, ...scopeArgs, ...(shortHan ? [needle] : []));
     const results: { path: string; line: number; text: string }[] = [];
-    for (const f of eligible as { path: string; content: string }[]) {
+    for (const f of eligible as Iterable<{ path: string; content: string }>) {
       if (
         prefix &&
         f.path !== prefix &&

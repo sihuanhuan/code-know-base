@@ -1,13 +1,35 @@
+import { Compass as GuideIcon } from "lucide-react";
+import type {
+  ObjectRef,
+  ChatTask,
+  WorkFields,
+} from "../shared/conversation-work";
 import {
   useState,
   useEffect,
   useCallback,
+  useMemo,
   useRef,
   lazy,
   Suspense,
   type ReactNode,
 } from "react";
 import Md from "./MarkdownView";
+import type { TestedPatch, TestWorkspaceProps } from "../shared/testing";
+import { verificationExamples } from "./verificationExamples";
+import SnapshotDiff from "./SnapshotDiff";
+import WorkflowPanel from "./WorkflowPanel";
+import StoragePanel from "./StoragePanel";
+import TodoList, { sourceName, todoStatus } from "./TodoList";
+import { isCandidate, isActiveTodo } from "../shared/todos";
+import FileTabs, { lastFile } from "./FileTabs";
+import {
+  focusRange,
+  isNative,
+  isHeader,
+  sourceLanguage,
+  type CodeSelection,
+} from "../shared/source";
 import {
   ProjectConnection,
   FocusFields,
@@ -26,20 +48,31 @@ import {
   type OpenRelated,
 } from "./Operations";
 import SearchPanel, { type SearchHit } from "./SearchPanel";
+import ReadingMarks from "./ReadingMarks";
+import Declarations from "./Declarations";
+import GitHistory from "./GitHistory";
+import CallGraph from "./CallGraph";
+import ActivityView from "./ActivityView";
+import PaneResize from "./PaneResize";
 import SourcePeek, { RelatedKnowledge, type SourceTarget } from "./SourcePeek";
 import {
   readSession,
   writeSession,
+  useReadingLayout,
   useStoredState,
   clearReadingWorkspace,
 } from "./reading";
 import {
   Boxes,
+  GitPullRequest,
+  MessagesSquare,
   GitBranch,
+  GitCompareArrows,
   Search,
   Code2,
   BookOpen,
   ListTodo,
+  FlaskConical,
   Activity,
   Settings,
   ChevronRight,
@@ -56,7 +89,8 @@ import {
   GitCommitHorizontal,
   Network,
   CircleCheck,
-  CircleDot,
+  CircleOff,
+  Eye,
   Clock3,
   Download,
   X,
@@ -65,7 +99,8 @@ import {
   Terminal,
   PanelRightClose,
   PanelRightOpen,
-  MoreHorizontal,
+  Maximize2,
+  Minimize2,
   ArrowLeft,
   ExternalLink,
   AlertCircle,
@@ -90,7 +125,6 @@ import type {
   Todo,
   Job,
   Conversation,
-  Patch,
   ChatFocus,
   WorkspaceOverview,
   WorkspaceTarget,
@@ -98,11 +132,15 @@ import type {
   OnboardingStep,
 } from "../server/types";
 const CodeView = lazy(() => import("./CodeView"));
+const TestWorkspace = lazy(() => import("./TestWorkspace"));
+const DevelopmentView = lazy(() => import("./DevelopmentView"));
 type Page =
   | "code"
   | "overview"
   | "chat"
   | "todos"
+  | "testing"
+  | "development"
   | "search"
   | "inbox"
   | "activity"
@@ -112,6 +150,8 @@ const pageRoutes: Record<Page, string> = {
   overview: "/knowledge",
   chat: "/chat",
   todos: "/todos",
+  testing: "/testing",
+  development: "/development",
   search: "/search",
   inbox: "/inbox",
   activity: "/activity",
@@ -138,24 +178,6 @@ const time = (v: string) =>
     minute: "2-digit",
     hour12: false,
   });
-const statusName = {
-  running: "进行中",
-  completed: "已完成",
-  partial: "部分完成",
-  failed: "失败",
-  cancelled: "已取消",
-};
-const todoStatus = {
-  open: "待处理",
-  in_progress: "进行中",
-  resolved: "已解决",
-  dismissed: "已忽略",
-};
-const sourceName = {
-  user: "手动创建",
-  "source-comment": "源码标记",
-  dsh: "AI 候选",
-};
 function Button({
   children,
   onClick,
@@ -267,12 +289,10 @@ function Tree({
             ) : (
               <>
                 <span className="tree-indent" />
-                {/\.[ch]$/.test(name) ? (
+                {isNative(name) ? (
                   <FileCode2
                     size={14}
-                    className={
-                      name.endsWith(".h") ? "header-icon" : "file-icon"
-                    }
+                    className={isHeader(name) ? "header-icon" : "file-icon"}
                   />
                 ) : (
                   <FileText size={14} />
@@ -306,14 +326,41 @@ function Tree({
   );
 }
 
+// Job events can arrive before the corresponding HTTP response.
+function mergeJobs(current: Job[], updates: Job[]) {
+  const rows = new Map(current.map((j) => [j.id, j]));
+  for (const job of updates) {
+    const prior = rows.get(job.id);
+    if (
+      prior &&
+      job.status === "running" &&
+      (prior.status !== "running" || prior.events.length > job.events.length)
+    )
+      continue;
+    rows.set(job.id, job);
+  }
+  return [...rows.values()]
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 100);
+}
 export default function App() {
+  const [jumpRequest, setJumpRequest] = useState(() => {
+    const entry = performance.getEntriesByType("navigation")[0] as
+      | PerformanceNavigationTiming
+      | undefined;
+    return location.pathname === "/code" &&
+      entry?.type === "navigate" &&
+      new URLSearchParams(location.search).has("line")
+      ? 1
+      : 0;
+  });
   const [initialUrl] = useState(() => {
     const last = readSession("lastLocation", "");
     if (
       location.pathname === "/" &&
       !location.search &&
       typeof last === "string" &&
-      /^\/(code|knowledge|chat|search|todos|inbox|activity|settings)(\?|$)/.test(
+      /^\/(code|knowledge|chat|search|todos|development|testing|inbox|activity|settings)(\?|$)/.test(
         last,
       )
     )
@@ -334,14 +381,16 @@ export default function App() {
     [filePath, setFilePath] = useState(
       initialUrl.searchParams.get("path") || "",
     ),
+    [fileSnapshot, setFileSnapshot] = useState(
+      initialUrl.searchParams.get("snapshot") || "",
+    ),
     [file, setFile] = useState<{
       content: string;
       path: string;
       snapshotId: string;
     } | null>(null),
     [jumpLine, setJumpLine] = useState(0),
-    [jumpEndLine, setJumpEndLine] = useState(0),
-    [selectedId, setSelectedId] = useState("");
+    [jumpEndLine, setJumpEndLine] = useState(0);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
     () => localStorage.getItem("cooldevice.sidebarCollapsed") === "true",
   );
@@ -357,23 +406,27 @@ export default function App() {
   const [chatInitialId, setChatInitialId] = useState(
     () => new URLSearchParams(location.search).get("conversation") ?? "",
   );
+  const [messageTarget, setMessageTarget] = useState<{
+    conversationId: string;
+    messageId: string;
+  }>();
   const [jobs, setJobs] = useState<Job[]>([]),
     [error, setError] = useState(""),
     [auth, setAuth] = useState(false),
     [token, setToken] = useState("");
   const [treeFilter, setTreeFilter] = useStoredState("treeFilter", ""),
     [treeTab, setTreeTab] = useStoredState("treeTab", "files"),
-    [inspector, setInspector] = useStoredState("inspector", true),
     [inspectTab, setInspectTab] = useStoredState("inspectTab", "analysis");
   const [modal, setModal] = useState<
       "repo" | "focus" | "todo" | "compilation" | null
     >(null),
     [editingTodo, setEditingTodo] = useState<Todo | null>(null),
     [selectedTodoId, setSelectedTodoId] = useState(""),
-    [todoFilter, setTodoFilter] = useStoredState("todoFilter", "open");
+    [savingTodos, setSavingTodos] = useState(false);
   const [conversationId, setConversationId] = useState(""),
     [conversation, setConversation] = useState<Conversation | null>(null),
-    [patches, setPatches] = useState<Patch[]>([]);
+    [patches, setPatches] = useState<TestedPatch[]>([]),
+    [linkedPatch, setLinkedPatch] = useState<string>();
   const [todoDrafts, setTodoDrafts] = useStoredState<Record<string, string>>(
     "todoDrafts",
     {},
@@ -390,14 +443,30 @@ export default function App() {
       null,
     ),
     [requestedUpdate, setRequestedUpdate] = useState("");
+  const [requestedJob, setRequestedJob] = useState("");
   const [inboxArchive, setInboxArchive] = useState<Conversation | null>(null);
   const workspaceChanged = () => setWorkspaceVersion((version) => version + 1);
+  const [devPanel, showDevPanel] = useState<"links" | "delivery">("links");
+  const [devId, setDevId] = useState(
+    () => initialUrl.searchParams.get("task") ?? "",
+  );
+  const [workVersion, changeWork] = useState(0);
+  const [projectDraft, setProjectDraft] = useState<WorkFields>();
+  const [continueWork, resumeWork] = useState<{
+    id: string;
+    target?: ObjectRef;
+    nonce: number;
+  }>();
   const [chatStarter, setChatStarter] = useState<{
     id: number;
     text: string;
     snapshotId: string;
     context?: ChatFocus[];
+    work?: ChatTask;
   }>();
+  useEffect(() => {
+    if (modal !== "repo") setProjectDraft(undefined);
+  }, [modal]);
   const [searchPrefix, setSearchPrefix] = useState("");
   const [semantic, setSemantic] = useState<any>(null),
     [semanticBusy, setSemanticBusy] = useState(false);
@@ -406,48 +475,106 @@ export default function App() {
   const [quickSearch, setQuickSearch] = useState(false),
     [chatOpen, setChatOpen] = useStoredState("chatOpen", false),
     [sourceTarget, setSourceTarget] = useState<SourceTarget | null>(null),
-    [readingFocus, setReadingFocus] = useState<ChatFocus | undefined>(),
-    [codeRange, setCodeRange] = useState<{
-      path: string;
+    [compare, setCompare] = useState<{
+      baseId?: string;
       snapshotId: string;
-      line: number;
-      endLine: number;
-    } | null>(null);
+      initialPath?: string;
+    } | null>(null),
+    [readingFocus, setReadingFocus] = useState<ChatFocus | undefined>(),
+    [codeRange, setCodeRange] = useState<
+      | (CodeSelection & {
+          path: string;
+          snapshotId: string;
+        })
+      | null
+    >(null);
   const restoringLocation = useRef<string | null>(
     initialUrl.pathname + initialUrl.search,
   );
   const historyReady = useRef(false);
+  const [testStarter, setTestStarter] =
+    useState<TestWorkspaceProps["starter"]>();
   const repo = repoData?.repo,
     snapshotId = pinnedSnapshot || repo?.currentSnapshot || "",
     snapshot = snapData?.snapshot;
+  const changingSnapshot = !!fileSnapshot && fileSnapshot !== snapshotId;
+  const layout = useReadingLayout(
+    page === "code" && !!snapshot,
+    !!(
+      quickSearch ||
+      modal ||
+      sourceTarget ||
+      objectTarget ||
+      chatOpen ||
+      compare
+    ),
+  );
   currentRef.current = { repoId, snapshotId, conversationId };
+  useEffect(() => {
+    if (page !== "testing") setTestStarter(undefined);
+  }, [page]);
+  const restoreSelection = useCallback(
+    (params: URLSearchParams, data: RepoData) => {
+      const version = params.get("snapshot");
+      const missing = version
+        ? !data.snapshots.some((item) => item.id === version)
+        : params.has("repo") && params.get("repo") !== data.repo.id;
+      if (missing) {
+        // A stale permalink must not pin an unavailable version or reuse its line numbers.
+        restoringLocation.current = null;
+        historyReady.current = false;
+        params = new URLSearchParams();
+        setFilePath("");
+        setError(
+          `原项目或快照不可用，已切换到「${data.repo.name}」${data.repo.currentSnapshot ? "的最新快照" : ""}。`,
+        );
+      }
+      setCodeRange(null);
+      setPinnedSnapshot(params.get("snapshot") || "");
+      if (params.get("path")) {
+        setFilePath(params.get("path")!);
+        setFileSnapshot(
+          params.get("snapshot") || data.repo.currentSnapshot || "",
+        );
+      }
+      setJumpLine(Number(params.get("line")) || 0);
+      setJumpEndLine(Number(params.get("endLine")) || 0);
+      setKnowledgeArticleId(params.get("article") || "");
+      setChatInitialId(params.get("conversation") || "");
+      setDevId(params.get("task") ?? "");
+      const issue = data.todos.find((t) => t.id === params.get("todo"));
+      if (issue) setPinnedSnapshot(issue.snapshotId);
+      setSelectedTodoId(issue?.id || "");
+    },
+    [],
+  );
   useEffect(() => {
     const restore = () => {
       const url = new URL(location.href),
         params = url.searchParams;
       restoringLocation.current = url.pathname + url.search;
+      setJumpRequest(0);
       const nextPage =
         (Object.entries(pageRoutes).find(
           ([, route]) => route === url.pathname,
         )?.[0] as Page) || "code";
-      if (params.get("repo") && params.get("repo") !== repoId) {
-        initialLink.current = new URLSearchParams(url.search);
-        setRepoId(params.get("repo")!);
-      }
+      const target = params.get("repo");
+      if (
+        target &&
+        target !== repoId &&
+        boot?.repos.some((r: Repo) => r.id === target)
+      ) {
+        initialLink.current = params;
+        setRepoId(target);
+      } else if (repoData) restoreSelection(params, repoData);
       setPage(nextPage);
-      setPinnedSnapshot(params.get("snapshot") || "");
-      if (params.get("path")) setFilePath(params.get("path")!);
-      setJumpLine(Number(params.get("line")) || 0);
-      setJumpEndLine(Number(params.get("endLine")) || 0);
-      setKnowledgeArticleId(params.get("article") || "");
-      setChatInitialId(params.get("conversation") || "");
-      setSelectedTodoId(params.get("todo") || "");
+      setCompare(null);
       setSourceTarget(null);
       setQuickSearch(false);
     };
     window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);
-  }, [repoId]);
+  }, [repoId, repoData, boot, restoreSelection]);
   useEffect(() => {
     if (
       (snapshotId
@@ -455,6 +582,9 @@ export default function App() {
         : !["inbox", "activity", "settings"].includes(page)) ||
       !repoId ||
       repoData?.repo.id !== repoId ||
+      (page === "code" &&
+        snapshot?.files.length &&
+        (changingSnapshot || !snapshot.files.includes(filePath))) ||
       initialLink.current.has("snapshot")
     )
       return;
@@ -496,6 +626,7 @@ export default function App() {
       params.set("article", knowledgeArticleId);
     if (page === "chat" && chatInitialId)
       params.set("conversation", chatInitialId);
+    if (page === "development" && devId) params.set("task", devId);
     if (page === "todos" && selectedTodoId) params.set("todo", selectedTodoId);
     const target = pageRoutes[page] + "?" + params;
     if (target !== location.pathname + location.search) {
@@ -510,19 +641,39 @@ export default function App() {
     snapshot?.id,
     repoId,
     filePath,
+    changingSnapshot,
     jumpLine,
     jumpEndLine,
     knowledgeArticleId,
     chatInitialId,
+    devId,
     selectedTodoId,
   ]);
-  const selected =
-    snapData?.symbols.find((s) => s.id === selectedId) ??
-    snapData?.symbols.find(
-      (s) => s.path === filePath && jumpLine >= s.line && jumpLine <= s.endLine,
-    ) ??
-    snapData?.symbols.find((s) => s.path === filePath);
+  const lineCount = useMemo(
+    () => file?.content.split("\n").length ?? 0,
+    [file?.content],
+  );
+  const fileReady = file?.path === filePath && file.snapshotId === snapshotId;
+  const selection =
+    codeRange?.path === filePath && codeRange.snapshotId === snapshotId
+      ? codeRange
+      : jumpLine > 0
+        ? {
+            line: jumpLine,
+            endLine: Math.max(jumpLine, jumpEndLine),
+            cursorLine: jumpLine,
+            explicit: jumpEndLine > jumpLine,
+          }
+        : undefined;
+  const selected = snapData?.symbols.find(
+    (s) =>
+      s.path === filePath &&
+      (!selection ||
+        (selection.cursorLine >= s.line && selection.cursorLine <= s.endLine)),
+  );
   const todo = repoData?.todos.find((t) => t.id === selectedTodoId);
+  const currentIssue = useRef(selectedTodoId);
+  currentIssue.current = selectedTodoId;
   const busy = jobs.some(
     (j) =>
       j.status === "running" &&
@@ -530,10 +681,12 @@ export default function App() {
         "analyze",
         "knowledge",
         "archive",
+        "summary",
         "review",
         "chat",
         "patch",
         "dsh-check",
+        "development",
       ].includes(j.kind),
   );
   const syncing = jobs.some(
@@ -548,13 +701,17 @@ export default function App() {
       notify(e);
     }
   };
+  const registerJob = useCallback(
+    (job: Job) => setJobs((prev) => mergeJobs(prev, [job])),
+    [],
+  );
   const loadBoot = useCallback(async () => {
     const data = await api("/bootstrap");
     setBoot(data);
-    setJobs(data.jobs);
+    setJobs((old) => mergeJobs(old, data.jobs));
     let initialRepoId = "";
     const linked = initialLink.current.get("snapshot");
-    if (linked) {
+    if (linked && !initialLink.current.has("repo")) {
       try {
         initialRepoId = (await api<SnapshotData>(`/snapshots/${linked}`))
           .snapshot.repoId;
@@ -567,6 +724,7 @@ export default function App() {
         (data.repos.some((r: Repo) => r.id === initialLink.current.get("repo"))
           ? initialLink.current.get("repo")
           : "") ||
+        data.repos.find((r: Repo) => r.currentSnapshot)?.id ||
         data.repos[0]?.id ||
         "",
     );
@@ -597,6 +755,8 @@ export default function App() {
     .join(",");
   useEffect(() => {
     setWorkspaceData(null);
+    setTestStarter(undefined);
+    setCompare(null);
     setObjectTarget(null);
   }, [repoId]);
   useEffect(() => {
@@ -624,19 +784,13 @@ export default function App() {
     if (snapshotId) void reloadSnapshot().catch(notify);
   }, [snapshotId, reloadSnapshot]);
   useEffect(() => {
-    if (repoData && initialLink.current.has("snapshot")) {
-      setPinnedSnapshot(initialLink.current.get("snapshot")!);
-      const path = initialLink.current.get("path");
-      if (path) setFilePath(path);
-      setJumpLine(Number(initialLink.current.get("line")) || 0);
-      setJumpEndLine(Number(initialLink.current.get("endLine")) || 0);
-      if (initialLink.current.get("todo"))
-        setSelectedTodoId(initialLink.current.get("todo")!);
+    if (repoData?.repo.id === repoId && initialLink.current.size) {
+      restoreSelection(initialLink.current, repoData);
       initialLink.current = new URLSearchParams();
     }
-  }, [repoData?.repo.id]);
+  }, [repoData, repoId, restoreSelection]);
   useEffect(() => {
-    if (!snapshotId || !filePath) return;
+    if (!snapshotId || !filePath || changingSnapshot) return;
     let cancelled = false;
     setFile(null);
     void api(
@@ -656,29 +810,51 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [snapshotId, filePath]);
+  }, [snapshotId, filePath, changingSnapshot]);
   useEffect(() => {
-    if (snapshot && !snapshot.files.includes(filePath)) {
+    if (
+      snapshot &&
+      snapshot.id === snapshotId &&
+      (changingSnapshot || !snapshot.files.includes(filePath))
+    ) {
+      if (filePath && restoringLocation.current) {
+        restoringLocation.current = null;
+        historyReady.current = false;
+      }
       setFilePath(
-        snapshot.files.find((p) => p.endsWith(".c")) ?? snapshot.files[0] ?? "",
+        lastFile(snapshot.id, snapshot.files) ??
+          snapshot.files.find((p) => isNative(p) && !isHeader(p)) ??
+          snapshot.files[0] ??
+          "",
       );
+      setFileSnapshot(snapshot.id);
+      setCodeRange(null);
       setJumpLine(0);
+      setJumpEndLine(0);
     }
-  }, [snapshot?.id]);
+  }, [snapshot?.id, snapshotId, filePath, changingSnapshot]);
+  useEffect(() => {
+    if (page !== "code") setJumpRequest(0);
+  }, [page]);
   useEffect(() => {
     const events = new EventSource("/api/events");
+    events.addEventListener("ready", () => {
+      void api<Job[]>("/jobs")
+        .then((rows) => setJobs((old) => mergeJobs(old, rows)))
+        .catch(notify);
+    });
     events.addEventListener("job", (event) => {
       const job: Job = JSON.parse((event as MessageEvent).data);
-      setJobs((prev) =>
-        [job, ...prev.filter((j) => j.id !== job.id)].slice(0, 100),
-      );
+      registerJob(job);
       if (job.status !== "running") {
         void reloadRepo().catch(notify);
         void reloadSnapshot().catch(notify);
         const key = currentRef.current.conversationId;
         if (key)
           void api<Conversation>(`/conversations/${key}`)
-            .then(setConversation)
+            .then((c) => {
+              if (key === currentRef.current.conversationId) setConversation(c);
+            })
             .catch(notify);
       }
     });
@@ -689,8 +865,12 @@ export default function App() {
       setConversation(null);
       return;
     }
+    setConversation(null);
     void api<Conversation>(`/conversations/${conversationId}`)
-      .then(setConversation)
+      .then((c) => {
+        if (conversationId === currentRef.current.conversationId)
+          setConversation(c);
+      })
       .catch(notify);
   }, [conversationId]);
   useEffect(() => {
@@ -703,12 +883,37 @@ export default function App() {
     setConversationId(c?.id ?? "");
   }, [snapshotId, page, selectedTodoId, repoData?.conversations.length]);
   useEffect(() => {
-    if (selectedTodoId)
-      void api<Patch[]>(`/todos/${selectedTodoId}/patches`)
-        .then(setPatches)
-        .catch(notify);
-    else setPatches([]);
-  }, [selectedTodoId, jobs.filter((j) => j.status === "completed").length]);
+    let cancelled = false;
+    setPatches([]);
+    if (selectedTodoId && page === "todos")
+      void api<TestedPatch[]>(`/todos/${selectedTodoId}/patches`)
+        .then((items) => {
+          if (!cancelled) setPatches(items);
+        })
+        .catch((error) => {
+          if (!cancelled) notify(error);
+        });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    page,
+    selectedTodoId,
+    jobs.filter((j) => j.status === "completed").length,
+  ]);
+  useEffect(() => {
+    if (
+      linkedPatch &&
+      patches.some((p) => p.id === linkedPatch && p.todoId === selectedTodoId)
+    ) {
+      const entry = document.getElementById("patch-" + linkedPatch);
+      if (entry instanceof HTMLDetailsElement) {
+        entry.open = true;
+        entry.scrollIntoView({ block: "start" });
+        setLinkedPatch(undefined);
+      }
+    }
+  }, [patches, linkedPatch, selectedTodoId]);
   useEffect(() => {
     setSemantic(null);
   }, [selected?.id, snapshotId]);
@@ -728,12 +933,21 @@ export default function App() {
       return () => clearTimeout(timer);
     }
   }, [error]);
-  const navigate = (path: string, line = 1, version?: string, endLine = 0) => {
+  const navigate = (path: string, line = 0, version?: string, endLine = 0) => {
+    layout.closeDrawer();
+    if (
+      !line &&
+      page === "code" &&
+      path === filePath &&
+      (!version || version === snapshotId)
+    )
+      return;
     if (version) setPinnedSnapshot(version);
     setFilePath(path);
+    setFileSnapshot(version || snapshotId);
+    setJumpRequest((request) => (line ? request + 1 : 0));
     setJumpLine(line);
     setJumpEndLine(endLine);
-    setSelectedId("");
     setPage("code");
     setCodeRange(null);
   };
@@ -750,19 +964,12 @@ export default function App() {
     endLine?: number,
   ) => setSourceTarget({ path, line, endLine, snapshotId: version });
   const focus: ChatFocus | undefined =
-    page === "code" && snapshot
+    page === "code" && snapshot?.id === snapshotId && fileReady
       ? {
           kind: "code",
           snapshotId,
           path: filePath,
-          line:
-            codeRange?.path === filePath && codeRange.snapshotId === snapshotId
-              ? codeRange.line
-              : selected?.line || 1,
-          endLine:
-            codeRange?.path === filePath && codeRange.snapshotId === snapshotId
-              ? codeRange.endLine
-              : Math.min(selected?.endLine || 1, (selected?.line || 1) + 399),
+          ...focusRange(selection, selected, lineCount),
         }
       : page === "overview"
         ? readingFocus
@@ -776,10 +983,118 @@ export default function App() {
       context: context ? [context] : [],
     });
   };
+  const workFocus: ObjectRef | undefined =
+    page === "development" && devId
+      ? { kind: "requirement", id: devId }
+      : page === "testing" && testStarter?.caseId
+        ? { kind: "test", id: testStarter.caseId }
+        : page === "todos" && selectedTodoId
+          ? { kind: "todo", id: selectedTodoId }
+          : page === "activity" && requestedJob
+            ? { kind: "job", id: requestedJob }
+            : undefined;
+  const discuss = (
+    target?: ObjectRef,
+    thread?: string,
+    messageId?: string,
+    full = false,
+    version = snapshotId,
+  ) => {
+    if (!full) setChatOpen(true);
+    else setPage("chat");
+    if (thread) {
+      setChatInitialId(thread);
+      resumeWork({ target, id: thread, nonce: Date.now() });
+      if (messageId) setMessageTarget({ conversationId: thread, messageId });
+    } else {
+      resumeWork(undefined);
+      setChatStarter({
+        id: Date.now(),
+        text: "",
+        snapshotId: version,
+        work: { target },
+      });
+    }
+  };
+  const openDiscussion = async (target: ObjectRef, version = snapshotId) => {
+    try {
+      const threads = await api<{ id: string }[]>(
+        "/repos/" +
+          repoId +
+          "/discussions?kind=" +
+          target.kind +
+          "&id=" +
+          target.id +
+          "&snapshot=" +
+          version,
+      );
+      if (currentRef.current.repoId !== repoId) return;
+      if (version !== snapshotId) setPinnedSnapshot(version);
+      discuss(target, threads[0]?.id, undefined, false, version);
+    } catch (e) {
+      notify(e);
+    }
+  };
+  const openWork = async (t: ObjectRef, version: string) => {
+    setPinnedSnapshot(version);
+    changeWork((n) => n + 1);
+    void reloadRepo().catch(notify);
+    if (t.kind === "requirement") {
+      setDevId(t.id);
+      setPage("development");
+      setChatOpen(true);
+    }
+    if (t.kind === "test") {
+      setTestStarter({ caseId: t.id, links: {}, title: "" });
+      setPage("testing");
+    }
+    if (t.kind === "todo") {
+      setSelectedTodoId(t.id);
+      setPage("todos");
+    }
+    if (t.kind === "workflow") {
+      setPage("settings");
+    }
+    if (t.kind === "job") {
+      setPage("activity");
+      setRequestedJob(t.id);
+    }
+    if (t.kind === "project") {
+      try {
+        setProjectDraft(
+          await api<WorkFields>("/repos/" + repoId + "/project-drafts/" + t.id),
+        );
+        setModal("repo");
+      } catch (e) {
+        notify(e);
+      }
+    }
+  };
   const openSearchHit = (hit: SearchHit) => {
+    if (hit.kind === "requirements" && hit.taskId) {
+      setPinnedSnapshot(hit.snapshotId);
+      setDevId(hit.taskId);
+      setPage("development");
+      return;
+    }
     if (hit.kind === "knowledge" && hit.articleId)
       openArticle(hit.articleId, hit.snapshotId);
-    else navigate(hit.path, hit.line, hit.snapshotId, hit.endLine);
+    else if (hit.kind === "todos" && hit.todoId) {
+      setPinnedSnapshot(hit.snapshotId);
+      setSelectedTodoId(hit.todoId);
+      setPage("todos");
+    } else if (hit.kind === "tests" && hit.caseId) {
+      setPinnedSnapshot(hit.snapshotId);
+      setTestStarter({ links: {}, title: hit.title ?? "", caseId: hit.caseId });
+      setPage("testing");
+    } else if (hit.kind === "chats" && hit.conversationId && hit.messageId) {
+      setChatInitialId(hit.conversationId);
+      setMessageTarget({
+        conversationId: hit.conversationId,
+        messageId: hit.messageId,
+      });
+      setPage("chat");
+    } else navigate(hit.path, hit.line, hit.snapshotId, hit.endLine);
   };
   const currentObject: WorkspaceTarget | undefined =
     page === "code" && snapshot
@@ -824,7 +1139,8 @@ export default function App() {
         );
         openArticle(target.articleId, article.snapshotId);
       } else if (target.kind === "todo") {
-        setTodoFilter("all");
+        const issue = repoData?.todos.find((t) => t.id === target.todoId);
+        if (issue) setPinnedSnapshot(issue.snapshotId);
         setSelectedTodoId(target.todoId);
         setPage("todos");
       } else if (target.kind === "file")
@@ -842,6 +1158,21 @@ export default function App() {
       }
     });
   };
+  const updateTodos = async (save: () => Promise<unknown>) => {
+    if (savingTodos) return;
+    setSavingTodos(true);
+    try {
+      await save();
+      await reloadRepo();
+      await reloadWorkspace();
+    } catch (e) {
+      notify(e);
+    } finally {
+      setSavingTodos(false);
+    }
+  };
+  const triage = (ids: string[], action: "accept" | "dismiss") =>
+    updateTodos(() => post(`/repos/${repoId}/todos/triage`, { ids, action }));
   const handleInbox = (item: InboxItem) => {
     if (item.proposalId && item.conversationId) {
       void run(async () =>
@@ -857,7 +1188,10 @@ export default function App() {
         target: item.target,
       });
       if (item.reviewId) setObjectTarget(item.target);
-    } else if (item.jobId) setPage("activity");
+    } else if (item.jobId) {
+      setRequestedJob(item.jobId);
+      setPage("activity");
+    }
   };
   const onboardingAction = (step: OnboardingStep) => {
     const latestId = workspaceData?.onboarding.snapshotId;
@@ -890,7 +1224,7 @@ export default function App() {
   };
   const startJob = async (path: string, body = {}) => {
     const job = await post<Job>(path, body);
-    setJobs((prev) => [job, ...prev.filter((j) => j.id !== job.id)]);
+    registerJob(job);
   };
   const send = async (patch = false) => {
     if (!repo || !snapshotId) return;
@@ -904,47 +1238,62 @@ export default function App() {
       repoId,
       snapshotId: page === "todos" && todo ? todo.snapshotId : snapshotId,
       text,
-      conversationId: conversationId || undefined,
+      conversationId:
+        conversation?.todoId === todo?.id
+          ? conversationId || undefined
+          : undefined,
       todoId: page === "todos" ? todo?.id : undefined,
       patch,
       path: page === "code" ? filePath : undefined,
     });
-    setConversationId(data.conversation.id);
-    setConversation(data.conversation);
+    if (
+      currentRef.current.repoId === data.conversation.repoId &&
+      currentIssue.current === data.conversation.todoId
+    ) {
+      setConversationId(data.conversation.id);
+      setConversation(data.conversation);
+    }
     setDraft("");
-    setJobs((prev) => [data.job, ...prev]);
+    registerJob(data.job);
   };
   const chatBox = (large = false) => (
     <div className={`chat-area ${large ? "large" : ""}`}>
       <div className="chat-messages">
-        {conversation?.messages.map((m) => (
-          <div className={`chat-message ${m.role}`} key={m.id}>
-            <div className="message-author">
-              {m.role === "assistant" ? (
-                <>
-                  <Sparkles size={12} /> dsh
-                </>
-              ) : (
-                "你"
+        {conversation?.todoId === todo?.id &&
+          conversation?.messages.map((m) => (
+            <div className={`chat-message ${m.role}`} key={m.id}>
+              <div className="message-author">
+                {m.role === "assistant" ? (
+                  <>
+                    <Sparkles size={12} /> dsh
+                  </>
+                ) : (
+                  "你"
+                )}
+                <span>{time(m.createdAt)}</span>
+              </div>
+              <Md text={m.text} navigate={navigate} />
+              {m.trace && (
+                <ContextTraceView
+                  trace={m.trace}
+                  onCode={previewSource}
+                  onArticle={openArticle}
+                />
               )}
-              <span>{time(m.createdAt)}</span>
             </div>
-            <Md text={m.text} navigate={navigate} />
-            {m.trace && (
-              <ContextTraceView
-                trace={m.trace}
-                onCode={previewSource}
-                onArticle={openArticle}
-              />
-            )}
-          </div>
-        ))}
-        {busy && conversationId && (
-          <div className="thinking">
-            <LoaderCircle size={13} className="spin" />
-            dsh 正在处理，可在任务面板查看进度
-          </div>
-        )}
+          ))}
+        {jobs.some(
+          (j) =>
+            j.status === "running" &&
+            (j.result as { conversationId?: string })?.conversationId ===
+              conversationId,
+        ) &&
+          conversationId && (
+            <div className="thinking">
+              <LoaderCircle size={13} className="spin" />
+              dsh 正在处理，可在任务面板查看进度
+            </div>
+          )}
       </div>
       <div className="composer">
         <textarea
@@ -1009,7 +1358,9 @@ export default function App() {
       </div>
     );
   return (
-    <div className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
+    <div
+      className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""} ${layout.focused ? "focused-reading" : ""}`}
+    >
       <header className="topbar">
         <div className="brand">
           <span className="brand-mark">
@@ -1053,6 +1404,8 @@ export default function App() {
                 overview: "知识库",
                 chat: "知识问答",
                 todos: "TODO 工作台",
+                testing: "测试验证",
+                development: "研发工作台",
                 search: "搜索知识库",
                 inbox: "结果收件箱",
                 activity: "任务记录",
@@ -1105,6 +1458,10 @@ export default function App() {
                 value={pinnedSnapshot}
                 onChange={(e) => {
                   setPinnedSnapshot(e.target.value);
+                  setTestStarter(undefined);
+                  setSelectedTodoId("");
+                  setLinkedPatch(undefined);
+                  setObjectTarget(null);
                   setKnowledgeArticleId("");
                   setChatInitialId("");
                 }}
@@ -1120,6 +1477,7 @@ export default function App() {
                 ))}
               </select>
               <Button
+                title={repo.kind === "repo" ? "同步工程" : "同步主线"}
                 disabled={syncing}
                 onClick={() =>
                   void run(() =>
@@ -1141,6 +1499,7 @@ export default function App() {
           {page === "todos" ? (
             <Button
               primary
+              title="新建 TODO"
               onClick={() => {
                 setEditingTodo(null);
                 setModal("todo");
@@ -1152,6 +1511,7 @@ export default function App() {
           ) : page === "code" || page === "overview" ? (
             <Button
               primary
+              title={page === "overview" ? "沉淀主题知识" : "更新 AI 分析"}
               disabled={!snapshot || busy}
               onClick={() =>
                 void run(() =>
@@ -1181,7 +1541,6 @@ export default function App() {
             <Activity size={17} />
             {jobs.some((j) => j.status === "running") && <i />}
           </button>
-          <span className="avatar">A</span>
         </div>
       </header>
       <aside className="sidebar">
@@ -1201,7 +1560,9 @@ export default function App() {
               ["code", Code2, "代码浏览"],
               ["overview", BookOpen, "知识库"],
               ["chat", MessageSquare, "知识问答"],
+              ["development", GitPullRequest, "研发工作台"],
               ["todos", ListTodo, "TODO"],
+              ["testing", FlaskConical, "测试验证"],
               ["search", Search, "搜索"],
               ["inbox", Inbox, "收件箱"],
               ["activity", Activity, "任务记录"],
@@ -1213,13 +1574,14 @@ export default function App() {
               aria-label={key === "search" ? "搜索知识与代码" : title}
               onClick={() => setPage(key)}
               className={page === key ? "selected" : ""}
+              aria-current={page === key ? "page" : undefined}
             >
               <Icon size={17} />
               <span>{title}</span>
               {key === "todos" && (
                 <b>
                   {repoData?.todos.filter(
-                    (t) => t.status === "open" || t.status === "in_progress",
+                    (t) => t.snapshotId === snapshotId && isActiveTodo(t),
                   ).length ?? 0}
                 </b>
               )}
@@ -1259,6 +1621,20 @@ export default function App() {
             </div>
           </div>
           <button
+            title="功能导览"
+            aria-label="功能导览"
+            onClick={() => {
+              const guide = new URL("/guide.html", location.origin);
+              if (repoId) guide.searchParams.set("repo", repoId);
+              if (snapshotId) guide.searchParams.set("snapshot", snapshotId);
+              window.open(guide.href, "_blank", "noopener,noreferrer");
+            }}
+          >
+            <GuideIcon size={16} />
+            功能导览
+            <ArrowUpRight size={14} />
+          </button>
+          <button
             title="项目与设置"
             className={page === "settings" ? "selected" : ""}
             onClick={() => setPage("settings")}
@@ -1278,6 +1654,14 @@ export default function App() {
             key={repoId}
             repoId={repoId}
             data={workspaceData}
+            todos={repoData?.todos ?? []}
+            jobs={jobs}
+            onTodayOpen={(next, runId) => {
+              setPinnedSnapshot("");
+              if (next === "testing" && runId)
+                setTestStarter({ links: {}, title: "", reportId: runId });
+              setPage(next);
+            }}
             onOpen={openRelated}
             onItem={handleInbox}
             onChanged={workspaceChanged}
@@ -1285,91 +1669,42 @@ export default function App() {
             onUpdateConsumed={() => setRequestedUpdate("")}
           />
         )}
-        {page === "activity" && (
-          <div className="scroll-page">
-            <div className="section-heading">
-              <h3>
-                执行记录 <span>{jobs.length}</span>
-              </h3>
-              <span>后台任务持久化保存，支持失败重试与运行中取消</span>
-            </div>
-            <div className="job-list">
-              {jobs.map((job) => (
-                <details
-                  className={`job-card ${job.status}`}
-                  key={job.id}
-                  open={job.status === "running" || job.status === "failed"}
-                >
-                  <summary>
-                    <span className="job-state-icon">
-                      {job.status === "running" ? (
-                        <LoaderCircle size={17} className="spin" />
-                      ) : job.status === "failed" ? (
-                        <AlertCircle size={17} />
-                      ) : (
-                        <CircleCheck size={17} />
-                      )}
-                    </span>
-                    <div>
-                      <strong>{job.title}</strong>
-                      <span>
-                        {time(job.createdAt)} · {job.kind}
-                      </span>
-                    </div>
-                    <Pill
-                      tone={
-                        job.status === "failed"
-                          ? "red"
-                          : job.status === "partial"
-                            ? "amber"
-                            : job.status === "running"
-                              ? "blue"
-                              : "subtle"
-                      }
-                    >
-                      {statusName[job.status]}
-                    </Pill>
-                    {job.status === "running" && (
-                      <button
-                        onClick={(e) => {
-                          e.preventDefault();
-                          void run(() => post(`/jobs/${job.id}/cancel`));
-                        }}
-                      >
-                        取消
-                      </button>
-                    )}
-                    <ChevronDown size={14} />
-                  </summary>
-                  <div className="job-events">
-                    {job.events.map((event, i) => (
-                      <div
-                        key={i}
-                        className={event.type === "error" ? "error-text" : ""}
-                      >
-                        <time>{time(event.at)}</time>
-                        <span>{event.message}</span>
-                      </div>
-                    ))}
-                    {!job.events.length && <p>任务已创建，等待执行。</p>}
-                    {job.error && <div className="job-error">{job.error}</div>}
-                  </div>
-                </details>
-              ))}
-              {!jobs.length && (
-                <Empty
-                  title="还没有执行记录"
-                  text="同步主线、更新 AI 分析或开始一段对话。"
-                />
-              )}
-            </div>
-          </div>
+        {page === "activity" && repo && (
+          <ActivityView
+            onDiscuss={(job) =>
+              void openDiscussion(
+                { kind: "job", id: job.id },
+                (job.result as { snapshotId?: string } | null)?.snapshotId ??
+                  snapshotId,
+              )
+            }
+            key={repoId}
+            repoId={repoId}
+            jobs={jobs}
+            target={requestedJob}
+            onConsume={() => setRequestedJob("")}
+            onCancel={(id) => void run(() => post("/jobs/" + id + "/cancel"))}
+            onConversation={(id) =>
+              void run(async () => {
+                const chat = await api<Conversation>("/conversations/" + id);
+                if (chat.repoId !== currentRef.current.repoId) return;
+                setPinnedSnapshot(chat.snapshotId);
+                if (chat.todoId) {
+                  setSelectedTodoId(chat.todoId);
+                  setPage("todos");
+                } else {
+                  setChatInitialId(chat.id);
+                  setPage("chat");
+                }
+              })
+            }
+          />
         )}
 
         {(page === "inbox" || page === "activity") && repo ? null : !repo ? (
           <Empty
             title="连接你的第一个代码仓库"
-            text="连接 Repo 工程或 Git 仓库，选择需要分析的目录。"
+            text="连接 Repo 工程或 Git 仓库，选择需要分析的目录或文件。"
           >
             <Button primary onClick={() => setModal("repo")}>
               <Plus size={14} />
@@ -1415,18 +1750,14 @@ export default function App() {
           <>
             {page === "code" && (
               <>
-                {!repo.demo && workspaceData && (
-                  <OnboardingCard
-                    data={workspaceData.onboarding}
-                    busy={busy || syncing}
-                    onAction={onboardingAction}
-                    compact
-                  />
-                )}
                 <div className="context-strip">
-                  <span>
+                  <span
+                    title={repo.kind === "repo" ? snapshot.commit : repo.ref}
+                  >
                     <GitBranch size={13} />
-                    {repo.kind === "repo" ? "关注快照" : repo.ref}
+                    <span className="snapshot-ref">
+                      {repo.kind === "repo" ? "关注快照" : repo.ref}
+                    </span>
                     <ChevronRight size={12} />
                     <code>{snapshot.commit.slice(0, 10)}</code>
                   </span>
@@ -1438,113 +1769,185 @@ export default function App() {
                     <span className="strip-divider" />
                     {snapData?.symbols.length} 个函数
                   </span>
-                  <button
-                    onClick={() => setInspector(!inspector)}
-                    title="切换分析侧栏"
-                  >
-                    {inspector ? (
-                      <PanelRightClose size={15} />
-                    ) : (
-                      <PanelRightOpen size={15} />
-                    )}
-                  </button>
-                </div>
-                <div className="code-workspace">
-                  <section className="explorer">
-                    <div className="explorer-title">
-                      <span>源码资源管理器</span>
-                      <MoreHorizontal size={16} />
-                    </div>
-                    <div className="explorer-tabs">
-                      <button
-                        className={treeTab === "files" ? "active" : ""}
-                        onClick={() => setTreeTab("files")}
-                      >
-                        文件
-                      </button>
-                      <button
-                        className={treeTab === "symbols" ? "active" : ""}
-                        onClick={() => setTreeTab("symbols")}
-                      >
-                        符号
-                      </button>
-                      <span>
-                        {treeTab === "files"
-                          ? snapshot.files.length
-                          : snapData?.symbols.length}
-                      </span>
-                    </div>
-                    <div className="tree-filter">
-                      <Search size={13} />
-                      <input
-                        value={treeFilter}
-                        onChange={(e) => setTreeFilter(e.target.value)}
-                        placeholder={
-                          treeTab === "files"
-                            ? "查找文件或文件夹…"
-                            : "查找函数…"
-                        }
-                        aria-label="搜索文件树"
-                      />
-                      {treeFilter && (
-                        <button onClick={() => setTreeFilter("")}>
-                          <X size={12} />
-                        </button>
+                  <div className="reading-tools">
+                    <ReadingMarks
+                      key={snapshot.id}
+                      repoId={repoId}
+                      snapshotId={snapshot.id}
+                      path={filePath}
+                      line={selection?.line ?? 1}
+                      endLine={selection?.endLine ?? 1}
+                      ready={fileReady && snapshot.id === snapshotId}
+                      jumpLine={jumpLine}
+                      jumpRequest={jumpRequest}
+                      onNavigate={navigate}
+                    />
+                    <button
+                      aria-label="版本对比"
+                      title="版本对比"
+                      onClick={() =>
+                        setCompare({
+                          snapshotId: snapshot.id,
+                          initialPath: filePath,
+                        })
+                      }
+                    >
+                      <GitCompareArrows size={16} />
+                    </button>
+                    <button
+                      aria-label="切换文件树"
+                      title="切换文件树"
+                      aria-expanded={layout.explorer}
+                      onClick={() => layout.toggle("explorer")}
+                    >
+                      {layout.explorer ? (
+                        <PanelLeftClose size={16} />
+                      ) : (
+                        <PanelLeftOpen size={16} />
                       )}
-                    </div>
-                    <div className="explorer-content">
-                      {treeTab === "files" ? (
-                        <Tree
+                    </button>
+                    <button
+                      aria-label="切换分析侧栏"
+                      title="切换分析侧栏"
+                      aria-expanded={layout.inspector}
+                      onClick={() => layout.toggle("inspector")}
+                    >
+                      {layout.inspector ? (
+                        <PanelRightClose size={16} />
+                      ) : (
+                        <PanelRightOpen size={16} />
+                      )}
+                    </button>
+                    <button
+                      aria-label={layout.focused ? "退出专注阅读" : "专注阅读"}
+                      title={layout.focused ? "退出专注阅读" : "专注阅读"}
+                      aria-pressed={layout.focused}
+                      onClick={layout.toggleFocus}
+                    >
+                      {layout.focused ? (
+                        <Minimize2 size={16} />
+                      ) : (
+                        <Maximize2 size={16} />
+                      )}
+                    </button>
+                  </div>
+                </div>
+                <div
+                  className={`code-workspace ${layout.drawer ? "with-drawer" : ""}`}
+                >
+                  {layout.drawer && (
+                    <button
+                      className="drawer-backdrop"
+                      aria-label="关闭阅读面板"
+                      onClick={layout.closeDrawer}
+                    />
+                  )}
+                  {layout.explorer && (
+                    <section className="explorer">
+                      <div className="explorer-title">
+                        <span>源码资源管理器</span>
+                        <button
+                          title="收起文件树"
+                          aria-label="收起文件树"
+                          onClick={() => layout.toggle("explorer")}
+                        >
+                          <PanelLeftClose size={15} />
+                        </button>
+                      </div>
+                      <div className="explorer-tabs">
+                        <button
+                          className={treeTab === "files" ? "active" : ""}
+                          onClick={() => setTreeTab("files")}
+                        >
+                          文件
+                        </button>
+                        <button
+                          className={treeTab === "symbols" ? "active" : ""}
+                          onClick={() => setTreeTab("symbols")}
+                        >
+                          符号
+                        </button>
+                        <span>
+                          {treeTab === "files"
+                            ? snapshot.files.length
+                            : snapData?.symbols.length}
+                        </span>
+                      </div>
+                      <div className="tree-filter">
+                        <Search size={13} />
+                        <input
+                          value={treeFilter}
+                          onChange={(e) => setTreeFilter(e.target.value)}
+                          placeholder={
+                            treeTab === "files"
+                              ? "查找文件或文件夹…"
+                              : "查找函数…"
+                          }
+                          aria-label="搜索文件树"
+                        />
+                        {treeFilter && (
+                          <button onClick={() => setTreeFilter("")}>
+                            <X size={12} />
+                          </button>
+                        )}
+                      </div>
+                      <div className="explorer-content">
+                        {treeTab === "files" ? (
+                          <Tree
+                            files={snapshot.files}
+                            active={filePath}
+                            filter={treeFilter}
+                            onOpen={(p) => navigate(p)}
+                            onSearch={(p) => {
+                              setSearchPrefix(p);
+                              setPage("search");
+                            }}
+                          />
+                        ) : (
+                          <div className="outline">
+                            {snapData?.symbols
+                              .filter((s) =>
+                                s.name
+                                  .toLowerCase()
+                                  .includes(treeFilter.toLowerCase()),
+                              )
+                              .map((s) => (
+                                <button
+                                  key={s.id}
+                                  onClick={() => navigate(s.path, s.line)}
+                                >
+                                  <span>ƒ</span>
+                                  <div>
+                                    {s.name}
+                                    <small>
+                                      {s.path.split("/").at(-1)}:{s.line}
+                                    </small>
+                                  </div>
+                                </button>
+                              ))}
+                          </div>
+                        )}
+                      </div>
+                      <div className="explorer-footer">
+                        <LockKeyhole size={11} /> 源码快照只读
+                      </div>
+                    </section>
+                  )}
+                  {layout.explorer && !layout.drawer && (
+                    <PaneResize side="explorer" />
+                  )}
+                  <section className="code-main" inert={!!layout.drawer}>
+                    {snapshot.id === snapshotId &&
+                      !changingSnapshot &&
+                      snapshot.files.includes(filePath) && (
+                        <FileTabs
+                          key={snapshot.id}
+                          snapshot={snapshot.id}
                           files={snapshot.files}
                           active={filePath}
-                          filter={treeFilter}
-                          onOpen={(p) => navigate(p)}
-                          onSearch={(p) => {
-                            setSearchPrefix(p);
-                            setPage("search");
-                          }}
+                          onOpen={navigate}
                         />
-                      ) : (
-                        <div className="outline">
-                          {snapData?.symbols
-                            .filter((s) =>
-                              s.name
-                                .toLowerCase()
-                                .includes(treeFilter.toLowerCase()),
-                            )
-                            .map((s) => (
-                              <button
-                                key={s.id}
-                                onClick={() => {
-                                  navigate(s.path, s.line);
-                                  setSelectedId(s.id);
-                                }}
-                              >
-                                <span>ƒ</span>
-                                <div>
-                                  {s.name}
-                                  <small>
-                                    {s.path.split("/").at(-1)}:{s.line}
-                                  </small>
-                                </div>
-                              </button>
-                            ))}
-                        </div>
                       )}
-                    </div>
-                    <div className="explorer-footer">
-                      <LockKeyhole size={11} /> 源码快照只读
-                    </div>
-                  </section>
-                  <section className="code-main">
-                    <div className="file-tab">
-                      <div>
-                        <FileCode2 size={14} />
-                        {filePath.split("/").at(-1)}
-                        <span className="tab-dot" />
-                      </div>
-                      <span className="read-only-label">READ ONLY</span>
-                    </div>
                     <div className="file-breadcrumb">
                       <span>
                         {filePath.split("/").map((p, i, a) => (
@@ -1554,12 +1957,27 @@ export default function App() {
                           </span>
                         ))}
                       </span>
+                      {fileReady && file && (
+                        <>
+                          <Declarations
+                            path={filePath}
+                            content={file.content}
+                            onNavigate={navigate}
+                          />
+                          <GitHistory
+                            snapshotId={snapshotId}
+                            path={filePath}
+                            line={selection?.cursorLine ?? 1}
+                            onNavigate={navigate}
+                          />
+                        </>
+                      )}
                       <button
                         title="复制源码位置"
                         onClick={() =>
                           void navigator.clipboard
                             ?.writeText(
-                              `${location.origin}/code?${new URLSearchParams({ snapshot: snapshot.id, path: filePath, line: String(selected?.line || 1) })}`,
+                              `${location.origin}/code?${new URLSearchParams({ repo: repoId, snapshot: snapshot.id, path: filePath, line: String(selection?.line ?? selected?.line ?? 1), ...(selection?.explicit && selection.endLine > selection.line ? { endLine: String(selection.endLine) } : {}) })}`,
                             )
                             .catch(notify)
                         }
@@ -1568,7 +1986,8 @@ export default function App() {
                       </button>
                     </div>
                     <div className="editor-container">
-                      {file?.path === filePath &&
+                      {!changingSnapshot &&
+                      file?.path === filePath &&
                       file.snapshotId === snapshot.id ? (
                         <Suspense
                           fallback={
@@ -1581,17 +2000,16 @@ export default function App() {
                             path={filePath}
                             content={file.content}
                             symbols={snapData?.symbols ?? []}
-                            selected={selected?.id}
                             jumpLine={jumpLine}
+                            jumpRequest={jumpRequest}
                             jumpEndLine={jumpEndLine}
-                            onSelect={(s) => setSelectedId(s.id)}
                             onNavigate={navigate}
                             onSelection={(range) =>
-                              setCodeRange(
-                                range
-                                  ? { ...range, path: filePath, snapshotId }
-                                  : null,
-                              )
+                              setCodeRange({
+                                ...range,
+                                path: filePath,
+                                snapshotId,
+                              })
                             }
                             onAsk={() => askAbout()}
                           />
@@ -1610,15 +2028,21 @@ export default function App() {
                       <span>
                         UTF-8
                         <span className="status-divider" />
-                        {filePath.endsWith(".c") || filePath.endsWith(".h")
-                          ? "C"
-                          : "Text"}
-                        <span className="status-divider" />
-                        F12 跳转定义
+                        {
+                          {
+                            c: "C",
+                            cpp: "C++",
+                            markdown: "Markdown",
+                            plaintext: "Text",
+                          }[sourceLanguage(filePath)]
+                        }
                       </span>
                     </div>
                   </section>
-                  {inspector && (
+                  {layout.inspector && !layout.drawer && (
+                    <PaneResize side="inspector" />
+                  )}
+                  {layout.inspector && (
                     <aside className="inspector">
                       <div className="inspector-top">
                         <span>
@@ -1663,6 +2087,14 @@ export default function App() {
                               </button>
                             </div>
                             <h3 className="symbol-name">{selected.name}</h3>
+                            {snapData && (
+                              <CallGraph
+                                symbols={snapData.symbols}
+                                edges={snapData.edges}
+                                selected={selected}
+                                onNavigate={navigate}
+                              />
+                            )}
                             <button
                               className="line-link"
                               onClick={() =>
@@ -1936,33 +2368,21 @@ export default function App() {
                     </aside>
                   )}
                 </div>
-                <div className="workspace-footnote">
-                  <span>
-                    <Sparkles size={12} />
-                    将鼠标停在函数名上查看讲解 ·
-                    行内简介为显示层注解，不写入源码
-                  </span>
-                  <button onClick={() => setPage("overview")}>
-                    浏览知识库 <ArrowUpRight size={12} />
-                  </button>
-                </div>
               </>
             )}
 
             {page === "overview" && (
               <KnowledgeView
+                onCompare={(baseId, snapshotId, initialPath) =>
+                  setCompare({ baseId, snapshotId, initialPath })
+                }
                 key={`${repo.id}:${snapshot.id}`}
                 repo={repo}
                 snapshot={snapshot}
                 symbols={snapData?.symbols ?? []}
                 jobs={jobs}
                 busy={busy}
-                onJob={(job) =>
-                  setJobs((prev) => [
-                    job,
-                    ...prev.filter((j) => j.id !== job.id),
-                  ])
-                }
+                onJob={registerJob}
                 notify={notify}
                 onNavigate={previewSource}
                 onInspect={(articleId) =>
@@ -2002,63 +2422,198 @@ export default function App() {
               />
             )}
 
+            {page === "development" && snapshot.id === snapshotId && (
+              <Suspense fallback={<div className="loading">正在读取需求…</div>}>
+                <DevelopmentView
+                  trail={devPanel}
+                  setTrail={showDevPanel}
+                  taskId={devId}
+                  selectTask={setDevId}
+                  onDiscuss={discuss}
+                  version={workVersion}
+                  onChanged={() => changeWork((n) => n + 1)}
+                  openWork={(t) => void openWork(t, snapshotId)}
+                  start={async (text) => {
+                    const r = await post<{
+                      conversation: Conversation;
+                      job: Job;
+                    }>("/chat", {
+                      repoId,
+                      snapshotId,
+                      text,
+                      work: { intent: "requirement" },
+                    });
+                    registerJob(r.job);
+                    discuss(undefined, r.conversation.id);
+                  }}
+                  key={snapshotId}
+                  repoId={repo.id}
+                  repoName={repo.name}
+                  snapshotId={snapshotId}
+                  commit={snapshot.commit}
+                  jobs={jobs}
+                  notify={notify}
+                  onOpen={(path) => previewSource(path, 1, snapshotId)}
+                  onTestPlan={(task, report) => {
+                    setTestStarter({
+                      links: {},
+                      title: task.title,
+                      planId: task.testPlanId,
+                      reportId: report ? task.verification?.runId : undefined,
+                    });
+                    setPage("testing");
+                  }}
+                  onTest={(task) => {
+                    setTestStarter({
+                      title: task.title,
+                      links: {
+                        path:
+                          task.change?.paths[0] ??
+                          task.plan?.files[0] ??
+                          task.files[0],
+                      },
+                      preconditions: [
+                        "研发需求 " + task.id + " · v" + task.revision,
+                        task.change
+                          ? "待测变更指纹 " + task.change.hash
+                          : "尚未生成补丁",
+                        task.objective,
+                      ].join("\n"),
+                      steps: task.acceptance.map((expected, i) => ({
+                        expected,
+                        action:
+                          task.plan?.checks.length === task.acceptance.length
+                            ? task.plan.checks[i]
+                            : "",
+                      })),
+                    });
+                    setPage("testing");
+                  }}
+                  onNote={(task) => {
+                    const key = "note." + repo.id + "." + snapshotId;
+                    if (readSession(key, null)) {
+                      notify("当前快照有未保存的笔记，请先在知识库处理草稿");
+                      return;
+                    }
+                    const content = [
+                      "## 需求与基线",
+                      task.id +
+                        " · v" +
+                        task.revision +
+                        " · " +
+                        snapshot.commit,
+                      task.objective,
+                      "## 验收标准",
+                      task.acceptance.map((a) => "- " + a).join("\n"),
+                      ...(task.plan
+                        ? [
+                            "## 开发计划",
+                            task.plan.approach,
+                            task.plan.steps.map((a) => "- " + a).join("\n"),
+                            "## 验证方法",
+                            task.plan.checks.map((a) => "- " + a).join("\n"),
+                          ]
+                        : []),
+                      "## 变更与证据",
+                      task.change
+                        ? "变更指纹 " +
+                          task.change.hash +
+                          "\n\n" +
+                          task.change.paths
+                            .map(
+                              (p) =>
+                                "- [" +
+                                p +
+                                "](/code?snapshot=" +
+                                snapshotId +
+                                "&path=" +
+                                encodeURIComponent(p) +
+                                "&line=1)",
+                            )
+                            .join("\n")
+                        : "尚未生成补丁",
+                      ...Object.values(task.deliveries).map((r) =>
+                        [r.summary, r.reference, ...(r.evidence ?? [])].join(
+                          " · ",
+                        ),
+                      ),
+                      task.deliveries.verify?.passed
+                        ? "设备验证通过"
+                        : "尚无通过的设备验证记录",
+                    ].join("\n\n");
+                    writeSession(key, {
+                      snapshotId,
+                      title: task.title,
+                      summary: "研发记录 · v" + task.revision,
+                      content,
+                      folder: "研发记录",
+                    });
+                    writeSession(key + ".open", true);
+                    setKnowledgeArticleId("");
+                    setPage("overview");
+                  }}
+                />
+              </Suspense>
+            )}
+            {page === "testing" && repoData && snapshot.id === snapshotId && (
+              <Suspense
+                fallback={<div className="loading">正在读取测试工作台…</div>}
+              >
+                <TestWorkspace
+                  onDiscuss={(id) => void openDiscussion({ kind: "test", id })}
+                  key={snapshotId + workVersion}
+                  repoId={repo.id}
+                  snapshotId={snapshotId}
+                  snapshots={repoData.snapshots}
+                  todos={repoData.todos}
+                  starter={testStarter}
+                  samples={verificationExamples(
+                    snapshotId,
+                    snapData?.symbols ?? [],
+                  )}
+                  notify={notify}
+                  onOpen={(links, version) => {
+                    if (links.todoId) {
+                      setLinkedPatch(links.patchId);
+                      setSelectedTodoId(links.todoId);
+                      setPinnedSnapshot(version);
+                      setPage("todos");
+                    } else if (links.articleId)
+                      openArticle(links.articleId, version);
+                    else if (links.path)
+                      navigate(
+                        links.path,
+                        links.line ?? 1,
+                        version,
+                        links.endLine,
+                      );
+                  }}
+                />
+              </Suspense>
+            )}
             {page === "todos" && (
               <div className="todos-workspace">
                 <section className="todo-list-panel">
-                  <div className="todo-list-filter">
-                    {["open", "in_progress", "resolved", "all"].map((s) => (
-                      <button
-                        key={s}
-                        className={todoFilter === s ? "active" : ""}
-                        onClick={() => setTodoFilter(s)}
-                      >
-                        {s === "all"
-                          ? "全部"
-                          : todoStatus[s as keyof typeof todoStatus]}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="todo-items">
-                    {repoData?.todos
-                      .filter(
-                        (t) => todoFilter === "all" || t.status === todoFilter,
+                  <TodoList
+                    key={repoId}
+                    snapshotId={snapshotId}
+                    repoId={repoId}
+                    todos={repoData?.todos ?? []}
+                    selected={todo}
+                    onSelect={(id) => {
+                      const selectedIssue = repoData?.todos.find(
+                        (t) => t.id === id,
+                      );
+                      if (
+                        selectedIssue &&
+                        selectedIssue.snapshotId !== snapshotId
                       )
-                      .map((t) => (
-                        <button
-                          key={t.id}
-                          className={`todo-item ${selectedTodoId === t.id ? "active" : ""}`}
-                          onClick={() => setSelectedTodoId(t.id)}
-                        >
-                          <span className={`priority-icon ${t.priority}`}>
-                            <CircleDot size={17} />
-                          </span>
-                          <div>
-                            <h4>{t.title}</h4>
-                            <p>
-                              {t.path ?? "项目任务"}
-                              {t.line ? `:${t.line}` : ""}
-                            </p>
-                            <span>
-                              <Pill
-                                tone={t.source === "dsh" ? "blue" : "subtle"}
-                              >
-                                {sourceName[t.source]}
-                              </Pill>
-                              <small>{time(t.createdAt)}</small>
-                            </span>
-                          </div>
-                          <ChevronRight size={14} />
-                        </button>
-                      ))}
-                    {!repoData?.todos.filter(
-                      (t) => todoFilter === "all" || t.status === todoFilter,
-                    ).length && (
-                      <Empty
-                        title="这里还没有任务"
-                        text="手动添加 TODO，或运行 AI 审查发现候选问题。"
-                      />
-                    )}
-                  </div>
+                        setPinnedSnapshot(selectedIssue.snapshotId);
+                      setSelectedTodoId(id);
+                    }}
+                    triage={triage}
+                    saving={savingTodos}
+                  />
                   <div className="todo-list-bottom">
                     <Button
                       small
@@ -2078,6 +2633,14 @@ export default function App() {
                   {todo ? (
                     <>
                       <div className="todo-detail-header">
+                        <button
+                          className="todo-back"
+                          title="返回任务列表"
+                          aria-label="返回任务列表"
+                          onClick={() => setSelectedTodoId("")}
+                        >
+                          <ArrowLeft size={16} />
+                        </button>
                         <Pill tone={todo.priority === "high" ? "red" : "amber"}>
                           {todo.priority === "high"
                             ? "高优先级"
@@ -2086,20 +2649,21 @@ export default function App() {
                               : "低优先级"}
                         </Pill>
                         <select
+                          aria-label="任务状态"
+                          disabled={savingTodos}
                           value={todo.status}
                           onChange={(e) =>
-                            void run(async () => {
-                              await api(`/todos/${todo.id}`, {
+                            void updateTodos(() =>
+                              api(`/todos/${todo.id}`, {
                                 method: "PATCH",
                                 body: { status: e.target.value },
-                              });
-                              await reloadRepo();
-                            })
+                              }),
+                            )
                           }
                         >
                           {Object.entries(todoStatus).map(([k, v]) => (
                             <option key={k} value={k}>
-                              {v}
+                              {k === "open" && isCandidate(todo) ? "待确认" : v}
                             </option>
                           ))}
                         </select>
@@ -2112,8 +2676,20 @@ export default function App() {
                           编辑
                         </button>
                       </div>
-                      <div className="todo-detail-scroll">
+                      <div key={todo.id} className="todo-detail-scroll">
                         <h2>{todo.title}</h2>
+                        <button
+                          className="button small"
+                          onClick={() =>
+                            void openDiscussion(
+                              { kind: "todo", id: todo.id },
+                              todo.snapshotId,
+                            )
+                          }
+                        >
+                          <Sparkles size={14} />
+                          讨论与修订
+                        </button>
                         <div className="todo-meta">
                           <span>{sourceName[todo.source]}</span>
                           <code>
@@ -2145,6 +2721,42 @@ export default function App() {
                           text={todo.body || "暂无补充说明。"}
                           navigate={navigate}
                         />
+                        {isCandidate(todo) && (
+                          <div className="todo-decision">
+                            {todo.path && (
+                              <Button
+                                small
+                                onClick={() =>
+                                  previewSource(
+                                    todo.path!,
+                                    todo.line ?? 1,
+                                    todo.snapshotId,
+                                  )
+                                }
+                              >
+                                <Eye size={13} />
+                                预览源码
+                              </Button>
+                            )}
+                            <Button
+                              small
+                              disabled={savingTodos}
+                              onClick={() => void triage([todo.id], "dismiss")}
+                            >
+                              <CircleOff size={13} />
+                              忽略
+                            </Button>
+                            <Button
+                              small
+                              primary
+                              disabled={savingTodos}
+                              onClick={() => void triage([todo.id], "accept")}
+                            >
+                              <Check size={13} />
+                              加入待办
+                            </Button>
+                          </div>
+                        )}
                         <div className="todo-section-title">
                           <span>
                             <GitBranch size={14} />
@@ -2161,7 +2773,11 @@ export default function App() {
                           </Button>
                         </div>
                         {patches.map((p) => (
-                          <details className="patch-card" key={p.id}>
+                          <details
+                            className="patch-card"
+                            id={"patch-" + p.id}
+                            key={p.id}
+                          >
                             <summary>
                               <span>
                                 {p.valid ? (
@@ -2184,6 +2800,56 @@ export default function App() {
                               </a>
                             </summary>
                             <p>{p.validation}</p>
+                            {p.valid && (
+                              <div className="patch-verification">
+                                {p.verification ? (
+                                  <button
+                                    title={time(p.verification.endedAt)}
+                                    onClick={() => {
+                                      setTestStarter({
+                                        links: {
+                                          todoId: p.todoId,
+                                          patchId: p.id,
+                                        },
+                                        title: todo.title,
+                                        reportId: p.verification!.runId,
+                                      });
+                                      setPinnedSnapshot(p.snapshotId);
+                                      setPage("testing");
+                                    }}
+                                  >
+                                    最近报告 · 通过 {p.verification.passed}/
+                                    {p.verification.total} · 失败{" "}
+                                    {p.verification.failed} · 异常{" "}
+                                    {p.verification.errors} · 其他{" "}
+                                    {p.verification.pending}{" "}
+                                    <ArrowUpRight size={13} />
+                                  </button>
+                                ) : (
+                                  <span>暂无已结束的实测报告</span>
+                                )}
+                                <button
+                                  onClick={() => {
+                                    setTestStarter({
+                                      links: {
+                                        todoId: p.todoId,
+                                        patchId: p.id,
+                                      },
+                                      title:
+                                        `验证补丁 v${p.revision} · ${todo.title}`.slice(
+                                          0,
+                                          200,
+                                        ),
+                                    });
+                                    setPinnedSnapshot(p.snapshotId);
+                                    setPage("testing");
+                                  }}
+                                >
+                                  <FlaskConical size={13} />
+                                  新建验证用例
+                                </button>
+                              </div>
+                            )}
                             <pre className="diff-code">
                               {p.diff.split("\n").map((line, i) => (
                                 <span
@@ -2212,17 +2878,20 @@ export default function App() {
                             <span>保留每次修订、版本基线和检查结果。</span>
                           </div>
                         )}
+                      </div>
+                      <div className="todo-discussion">
                         <div className="todo-section-title">
                           <span>
-                            <Sparkles size={14} />
-                            围绕这个 TODO 继续对话
+                            <MessagesSquare size={15} />
+                            修复讨论
                           </span>
-                          {conversation?.sessionId && (
-                            <Pill tone="subtle">session 已保留</Pill>
-                          )}
+                          {conversation?.todoId === todo.id &&
+                            conversation.sessionId && (
+                              <Pill tone="subtle">会话已保存</Pill>
+                            )}
                         </div>
+                        {chatBox(true)}
                       </div>
-                      {chatBox(true)}
                     </>
                   ) : (
                     <Empty
@@ -2235,7 +2904,7 @@ export default function App() {
             )}
 
             {page === "settings" && (
-              <div className="scroll-page settings-page">
+              <div className="scroll-page settings-page desktop-settings">
                 {workspaceData && (
                   <OnboardingCard
                     data={workspaceData.onboarding}
@@ -2243,231 +2912,266 @@ export default function App() {
                     onAction={onboardingAction}
                   />
                 )}
-                <section className="card">
-                  <div className="card-title">
-                    <GitBranch size={17} />
-                    <h3>代码来源</h3>
-                    <Button small onClick={() => setModal("repo")}>
-                      <Plus size={13} />
-                      连接仓库
-                    </Button>
-                  </div>
-                  {repo.kind === "repo" ? (
-                    <RepoDetails
-                      repo={repo}
-                      snapshot={snapshot}
-                      syncing={syncing}
-                      onEdit={() => setModal("focus")}
-                    />
-                  ) : (
-                    <dl>
-                      <dt>仓库</dt>
-                      <dd>{repo.name}</dd>
-                      <dt>来源</dt>
-                      <dd>
-                        <code>{repo.source}</code>
-                      </dd>
-                      <dt>分支 / ref</dt>
-                      <dd>
-                        <code>{repo.ref}</code>
-                      </dd>
-                      <dt>分析范围</dt>
-                      <dd>
-                        {repo.scopes.map((p) => (
-                          <Pill key={p}>{p}</Pill>
-                        ))}
-                      </dd>
-                      <dt>数据与构建边界</dt>
-                      <dd>
-                        独立 Git
-                        镜像、提交快照、外置知识数据；不对原始仓库写入。
-                      </dd>
-                    </dl>
-                  )}
-                  <div className="setting-row">
-                    <div>
-                      <strong>每日同步主线</strong>
-                      <p>
-                        每天
-                        03:00（Asia/Shanghai）；服务需保持运行。错过执行会在启动后补一次。
-                      </p>
-                      {repo.nextSyncAt && (
-                        <small>下次：{time(repo.nextSyncAt)}</small>
+                <div className="settings-columns">
+                  <div className="settings-group">
+                    <section className="card">
+                      <div className="card-title">
+                        <GitBranch size={17} />
+                        <h3>代码来源</h3>
+                        <Button
+                          small
+                          onClick={() =>
+                            setCompare({ snapshotId: snapshot.id })
+                          }
+                        >
+                          <GitCompareArrows size={13} />
+                          版本对比
+                        </Button>
+                        <Button small onClick={() => setModal("repo")}>
+                          <Plus size={13} />
+                          连接仓库
+                        </Button>
+                      </div>
+                      {repo.kind === "repo" ? (
+                        <RepoDetails
+                          repo={repo}
+                          snapshot={snapshot}
+                          syncing={syncing}
+                          onEdit={() => setModal("focus")}
+                        />
+                      ) : (
+                        <dl>
+                          <dt>仓库</dt>
+                          <dd>{repo.name}</dd>
+                          <dt>来源</dt>
+                          <dd>
+                            <code>{repo.source}</code>
+                          </dd>
+                          <dt>分支 / ref</dt>
+                          <dd>
+                            <code>{repo.ref}</code>
+                          </dd>
+                          <dt>分析范围</dt>
+                          <dd>
+                            {repo.scopes.map((p) => (
+                              <Pill key={p}>{p}</Pill>
+                            ))}
+                          </dd>
+                          <dt>数据与构建边界</dt>
+                          <dd>
+                            独立 Git
+                            镜像、提交快照、外置知识数据；不对原始仓库写入。
+                          </dd>
+                        </dl>
                       )}
-                    </div>
-                    <input
-                      aria-label="每日同步主线"
-                      type="checkbox"
-                      checked={repo.dailySync}
-                      onChange={(e) =>
-                        void run(async () => {
-                          await api(`/repos/${repoId}`, {
-                            method: "PATCH",
-                            body: { dailySync: e.target.checked },
-                          });
-                          await reloadRepo();
-                        })
-                      }
-                    />
-                  </div>
-                  <div className="setting-row">
-                    <div>
-                      <strong>同步后更新 AI 分析</strong>
-                      <p>
-                        仅处理缺失或过期的函数。模型不可用或繁忙时保留待分析状态。
+                      <div className="setting-row">
+                        <div>
+                          <strong>每日同步主线</strong>
+                          <p>
+                            每天
+                            03:00（Asia/Shanghai）；服务需保持运行。错过执行会在启动后补一次。
+                          </p>
+                          {repo.nextSyncAt && (
+                            <small>下次：{time(repo.nextSyncAt)}</small>
+                          )}
+                        </div>
+                        <input
+                          aria-label="每日同步主线"
+                          type="checkbox"
+                          checked={repo.dailySync}
+                          onChange={(e) =>
+                            void run(async () => {
+                              await api(`/repos/${repoId}`, {
+                                method: "PATCH",
+                                body: { dailySync: e.target.checked },
+                              });
+                              await reloadRepo();
+                            })
+                          }
+                        />
+                      </div>
+                      <div className="setting-row">
+                        <div>
+                          <strong>同步后更新 AI 分析</strong>
+                          <p>
+                            仅处理缺失或过期的函数。模型不可用或繁忙时保留待分析状态。
+                          </p>
+                        </div>
+                        <input
+                          aria-label="同步后更新 AI 分析"
+                          type="checkbox"
+                          checked={repo.autoAnalyze}
+                          onChange={(e) =>
+                            void run(async () => {
+                              await api(`/repos/${repoId}`, {
+                                method: "PATCH",
+                                body: { autoAnalyze: e.target.checked },
+                              });
+                              await reloadRepo();
+                            })
+                          }
+                        />
+                      </div>
+                      <div className="settings-buttons">
+                        <Button
+                          small
+                          disabled={syncing}
+                          onClick={() =>
+                            void run(() =>
+                              startJob(`/repos/${repoId}/sync`, {
+                                mode: "full",
+                              }),
+                            )
+                          }
+                        >
+                          <RefreshCw size={13} />
+                          {repo.kind === "repo"
+                            ? "同步工程并重建关注索引"
+                            : "全量重建代码索引"}
+                        </Button>
+                        <Button
+                          small
+                          disabled={busy}
+                          onClick={() =>
+                            void run(() =>
+                              startJob(`/snapshots/${snapshotId}/analyze`, {
+                                force: true,
+                              }),
+                            )
+                          }
+                        >
+                          <Sparkles size={13} />
+                          全量刷新 AI 讲解
+                        </Button>
+                      </div>
+                    </section>
+                    <section className="card">
+                      <div className="card-title">
+                        <Code2 size={17} />
+                        <h3>编译配置与语义导航</h3>
+                        <Pill tone={snapshot.compileDb ? "green" : "amber"}>
+                          {snapshot.compileDb ? "已关联编译数据库" : "未关联"}
+                        </Pill>
+                      </div>
+                      <p>{snapshot.buildLabel}</p>
+                      <p className="quiet">
+                        编译数据库、工具链和生成头文件需与快照版本匹配。导入不会自动执行构建。
+                        {snapshot.repoSync &&
+                          " 仅导入关注范围内的编译单元，外部依赖来自完整工作区。"}
                       </p>
-                    </div>
-                    <input
-                      aria-label="同步后更新 AI 分析"
-                      type="checkbox"
-                      checked={repo.autoAnalyze}
-                      onChange={(e) =>
-                        void run(async () => {
-                          await api(`/repos/${repoId}`, {
-                            method: "PATCH",
-                            body: { autoAnalyze: e.target.checked },
-                          });
-                          await reloadRepo();
-                        })
+                      <Button small onClick={() => setModal("compilation")}>
+                        <Plus size={13} />
+                        关联 compile_commands.json
+                      </Button>
+                    </section>
+                    <section className="card">
+                      <div className="card-title">
+                        <BookOpen size={17} />
+                        <h3>此浏览器的阅读工作区</h3>
+                      </div>
+                      <p className="quiet">
+                        文件与位置、文章修订、筛选条件、聊天和笔记草稿保存在此浏览器，重开后恢复；不跨设备同步。明确的代码或文章链接优先定位。
+                      </p>
+                      <details>
+                        <summary>清除本地恢复记录</summary>
+                        <p className="quiet">
+                          将清除阅读位置、筛选条件与未发送/未保存草稿，保留服务器上的知识、对话、关注与复核记录。
+                        </p>
+                        <Button
+                          small
+                          onClick={() => {
+                            clearReadingWorkspace();
+                            location.replace("/");
+                          }}
+                        >
+                          确认清除此浏览器阅读记录和草稿
+                        </Button>
+                      </details>
+                    </section>
+                  </div>
+                  <div className="settings-group">
+                    <WorkflowPanel
+                      key={workVersion}
+                      onDiscuss={(id) =>
+                        void openDiscussion({ kind: "workflow", id })
                       }
-                    />
-                  </div>
-                  <div className="settings-buttons">
-                    <Button
-                      small
-                      disabled={syncing}
-                      onClick={() =>
-                        void run(() =>
-                          startJob(`/repos/${repoId}/sync`, { mode: "full" }),
-                        )
-                      }
-                    >
-                      <RefreshCw size={13} />
-                      {repo.kind === "repo"
-                        ? "同步工程并重建关注索引"
-                        : "全量重建代码索引"}
-                    </Button>
-                    <Button
-                      small
-                      disabled={busy}
-                      onClick={() =>
-                        void run(() =>
-                          startJob(`/snapshots/${snapshotId}/analyze`, {
-                            force: true,
-                          }),
-                        )
-                      }
-                    >
-                      <Sparkles size={13} />
-                      全量刷新 AI 讲解
-                    </Button>
-                  </div>
-                </section>
-                <section className="card">
-                  <div className="card-title">
-                    <Terminal size={17} />
-                    <h3>Agent 执行后端</h3>
-                    <Pill tone="blue">DeepSeek Harness</Pill>
-                  </div>
-                  <dl>
-                    <dt>本机版本</dt>
-                    <dd>
-                      {boot?.dsh.version ?? "未安装"} · 已验证适配版本
-                      0.2.2-rc.5
-                    </dd>
-                    <dt>接口</dt>
-                    <dd>
-                      <code>dsh headless --json --session-id …</code>
-                    </dd>
-                    <dt>凭据</dt>
-                    <dd>
-                      通过单次启动覆盖配置读取 dsh 已有凭据，不复制或显示 API
-                      key。
-                    </dd>
-                    <dt>权限</dt>
-                    <dd>
-                      read-only + approval-policy
-                      never；补丁以文本返回，由应用在临时 worktree 验证。
-                    </dd>
-                    <dt>当前状态</dt>
-                    <dd>{boot?.dsh.message}</dd>
-                  </dl>
-                  <Button
-                    small
-                    disabled={busy}
-                    onClick={() =>
-                      void run(async () => {
-                        await startJob("/dsh/check");
-                        setPage("activity");
-                      })
-                    }
-                  >
-                    <CircleCheck size={13} />
-                    验证真实模型连接
-                  </Button>
-                </section>
-                <section className="card">
-                  <div className="card-title">
-                    <Code2 size={17} />
-                    <h3>编译配置与语义导航</h3>
-                    <Pill tone={snapshot.compileDb ? "green" : "amber"}>
-                      {snapshot.compileDb ? "已关联编译数据库" : "未关联"}
-                    </Pill>
-                  </div>
-                  <p>{snapshot.buildLabel}</p>
-                  <p className="quiet">
-                    编译数据库、工具链和生成头文件需与快照版本匹配。导入不会自动执行构建。
-                    {snapshot.repoSync &&
-                      " 仅导入关注目录内的编译单元，外部依赖来自完整工作区。"}
-                  </p>
-                  <Button small onClick={() => setModal("compilation")}>
-                    <Plus size={13} />
-                    关联 compile_commands.json
-                  </Button>
-                </section>
-                <section className="card">
-                  <div className="card-title">
-                    <BookOpen size={17} />
-                    <h3>此浏览器的阅读工作区</h3>
-                  </div>
-                  <p className="quiet">
-                    文件与位置、文章修订、筛选条件、聊天和笔记草稿保存在此浏览器，重开后恢复；不跨设备同步。明确的代码或文章链接优先定位。
-                  </p>
-                  <details>
-                    <summary>清除本地恢复记录</summary>
-                    <p className="quiet">
-                      将清除阅读位置、筛选条件与未发送/未保存草稿，保留服务器上的知识、对话、关注与复核记录。
-                    </p>
-                    <Button
-                      small
-                      onClick={() => {
-                        clearReadingWorkspace();
-                        location.replace("/");
+                      repoId={repo.id}
+                      snapshotId={repo.currentSnapshot ?? ""}
+                      busy={busy || syncing}
+                      jobs={jobs}
+                      notify={notify}
+                      onOpen={(id, version) => {
+                        setChatInitialId(id);
+                        setPinnedSnapshot(version);
+                        setPage("chat");
                       }}
-                    >
-                      确认清除此浏览器阅读记录和草稿
-                    </Button>
-                  </details>
-                </section>
-                <section className="card">
-                  <div className="card-title">
-                    <Download size={17} />
-                    <h3>数据可迁移</h3>
+                      onJob={registerJob}
+                    />
+                    <section className="card">
+                      <div className="card-title">
+                        <Terminal size={17} />
+                        <h3>Agent 执行后端</h3>
+                        <Pill tone="blue">DeepSeek Harness</Pill>
+                      </div>
+                      <dl>
+                        <dt>本机版本</dt>
+                        <dd>
+                          {boot?.dsh.version ?? "未安装"} · 已验证适配版本
+                          0.2.2-rc.5
+                        </dd>
+                        <dt>接口</dt>
+                        <dd>
+                          <code>dsh headless --json --session-id …</code>
+                        </dd>
+                        <dt>凭据</dt>
+                        <dd>
+                          通过单次启动覆盖配置读取 dsh 已有凭据，不复制或显示
+                          API key。
+                        </dd>
+                        <dt>权限</dt>
+                        <dd>
+                          read-only + approval-policy
+                          never；补丁以文本返回，由应用在临时 worktree 验证。
+                        </dd>
+                        <dt>当前状态</dt>
+                        <dd>{boot?.dsh.message}</dd>
+                      </dl>
+                      <Button
+                        small
+                        disabled={busy}
+                        onClick={() =>
+                          void run(async () => {
+                            await startJob("/dsh/check");
+                            setPage("activity");
+                          })
+                        }
+                      >
+                        <CircleCheck size={13} />
+                        验证真实模型连接
+                      </Button>
+                    </section>
+                    <StoragePanel />
+                    <section className="card">
+                      <div className="card-title">
+                        <Download size={17} />
+                        <h3>数据可迁移</h3>
+                      </div>
+                      <p className="quiet">
+                        导出包含版本信息、函数分析、候选关系、TODO
+                        和补丁。原始代码版权和许可证沿用上游仓库。
+                      </p>
+                      <Button
+                        small
+                        onClick={() => {
+                          location.href = `/api/export/${snapshotId}`;
+                        }}
+                      >
+                        <Download size={13} />
+                        导出当前知识数据
+                      </Button>
+                    </section>
                   </div>
-                  <p className="quiet">
-                    导出包含版本信息、函数分析、候选关系、TODO
-                    和补丁。原始代码版权和许可证沿用上游仓库。
-                  </p>
-                  <Button
-                    small
-                    onClick={() => {
-                      location.href = `/api/export/${snapshotId}`;
-                    }}
-                  >
-                    <Download size={13} />
-                    导出当前知识数据
-                  </Button>
-                </section>
+                </div>
               </div>
             )}
           </>
@@ -2484,7 +3188,28 @@ export default function App() {
                   <Sparkles size={15} />
                   上下文会话
                 </strong>
-                <span>阅读不中断</span>
+                {page === "development" ? (
+                  <span className="cw-tools">
+                    <button
+                      onClick={() => {
+                        setChatOpen(false);
+                        showDevPanel("links");
+                      }}
+                    >
+                      关联
+                    </button>
+                    <button
+                      onClick={() => {
+                        setChatOpen(false);
+                        showDevPanel("delivery");
+                      }}
+                    >
+                      执行
+                    </button>
+                  </span>
+                ) : (
+                  <span>阅读不中断</span>
+                )}
                 <button
                   title="展开完整会话"
                   onClick={() => {
@@ -2510,14 +3235,22 @@ export default function App() {
               jobs={jobs}
               busy={busy}
               starter={chatStarter}
+              workFocus={workFocus}
+              openWork={openWork}
+              continueWork={continueWork}
+              workVersion={workVersion}
               currentFocus={focus}
               visible={page === "chat" || chatOpen}
               initialConversationId={chatInitialId}
+              messageTarget={messageTarget}
+              onMessageLocated={() => setMessageTarget(undefined)}
               onConsumeStarter={() => setChatStarter(undefined)}
               onActive={(id) => setChatInitialId(id)}
-              onJob={(job) =>
-                setJobs((prev) => [job, ...prev.filter((j) => j.id !== job.id)])
-              }
+              onSummarySaved={() => {
+                workspaceChanged();
+                void reloadRepo().catch(notify);
+              }}
+              onJob={registerJob}
               notify={notify}
               onNavigate={previewSource}
               onKnowledge={() => setPage("overview")}
@@ -2526,8 +3259,23 @@ export default function App() {
           </section>
         )}
       </main>
+      {compare && repoData && (
+        <SnapshotDiff
+          snapshots={repoData.snapshots}
+          {...compare}
+          onClose={() => setCompare(null)}
+          onNavigate={navigate}
+          onArticle={openArticle}
+        />
+      )}
       {objectTarget && repo && (
         <ObjectPanel
+          onTest={(starter, version) => {
+            setTestStarter(starter);
+            setObjectTarget(null);
+            setPinnedSnapshot(version);
+            setPage("testing");
+          }}
           key={`${repoId}:${JSON.stringify(objectTarget)}`}
           repoId={repoId}
           target={objectTarget}
@@ -2546,9 +3294,7 @@ export default function App() {
           conversation={inboxArchive}
           jobs={jobs}
           busy={busy}
-          onJob={(job) =>
-            setJobs((prev) => [job, ...prev.filter((j) => j.id !== job.id)])
-          }
+          onJob={registerJob}
           notify={notify}
           onClose={() => setInboxArchive(null)}
           onSaved={(article) => {
@@ -2655,7 +3401,7 @@ export default function App() {
               {modal === "focus"
                 ? "调整关注范围后将执行完整 repo sync，历史版本仍可查看。"
                 : modal === "repo"
-                  ? "Repo 始终同步完整工程，知识快照只保留关注目录的已提交内容。"
+                  ? "Repo 始终同步完整工程，知识快照只保留关注范围的已提交内容。"
                   : modal === "todo"
                     ? "将问题、证据与后续对话保存在独立知识库中。"
                     : `只关联当前快照 ${snapshot?.commit.slice(0, 12)}。请确保生成头文件和工具链在此主机可访问。`}
@@ -2670,17 +3416,14 @@ export default function App() {
                       method: "PUT",
                       body: { projects: readProjects(form) },
                     });
-                    setJobs((prev) => [
-                      job,
-                      ...prev.filter((j) => j.id !== job.id),
-                    ]);
+                    registerJob(job);
                     setPinnedSnapshot("");
                     await reloadRepo();
                   } else if (modal === "repo") {
                     const data = await post("/repos", readConnection(form));
                     await loadBoot();
                     setRepoId(data.repo.id);
-                    setJobs((prev) => [data.job, ...prev]);
+                    registerJob(data.job);
                     setPage("settings");
                   } else if (modal === "todo") {
                     if (editingTodo)
@@ -2707,6 +3450,7 @@ export default function App() {
                       setSelectedTodoId(t.id);
                     }
                     await reloadRepo();
+                    await reloadWorkspace();
                     setPage("todos");
                   } else {
                     const uploaded = form.get("database") as File;
@@ -2726,7 +3470,7 @@ export default function App() {
               {modal === "focus" ? (
                 <FocusFields initial={repo?.projects} />
               ) : modal === "repo" ? (
-                <ProjectConnection />
+                <ProjectConnection draft={projectDraft} />
               ) : modal === "todo" ? (
                 <>
                   <label>

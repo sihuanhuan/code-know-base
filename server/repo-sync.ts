@@ -19,7 +19,7 @@ const relativeName = (raw: string) => {
       )
   )
     throw new Error(
-      "子仓与关注目录必须是有效的相对路径，不能包含 .git、.repo 或上级目录",
+      "子仓与关注路径必须是有效的相对路径，不能包含 .git、.repo 或上级目录",
     );
   return path;
 };
@@ -49,7 +49,7 @@ export function normalizeProjects(input: ProjectScope[]) {
   const scopes = rows.flatMap((p) =>
     p.directories.map((dir) => join(p.path, dir)),
   );
-  if (scopes.length > 30) throw new Error("一个工程最多关注 30 个目录");
+  if (scopes.length > 30) throw new Error("一个工程最多关注 30 条路径");
   return { projects: rows, scopes };
 }
 
@@ -183,7 +183,7 @@ export async function syncRepo(
     projects,
   };
   log(
-    `全部 ${all.length} 个子仓已同步，检查 ${projects.length} 个关注子仓的 ${repo.scopes.length} 个目录`,
+    `全部 ${all.length} 个子仓已同步，检查 ${projects.length} 个关注子仓的 ${repo.scopes.length} 条路径`,
   );
   await mkdir(join(data, "repo-versions"), { recursive: true });
   await writeFile(
@@ -217,8 +217,6 @@ export async function syncRepo(
       const [mode, type, oid, size] = meta.trim().split(/\s+/);
       if (type !== "blob" || !["100644", "100755"].includes(mode)) continue;
       const local = record.slice(meta.length + 1);
-      for (const dir of project.directories)
-        if (local.startsWith(dir + "/")) covered.add(dir);
       if (relativeName(local) !== local) throw new Error("快照文件路径无效");
       const path = join(project.path, local);
       if (
@@ -230,9 +228,13 @@ export async function syncRepo(
         )
       )
         continue;
+      // The persisted "directories" field also accepts a literal file, e.g. a public header.
+      for (const scope of project.directories)
+        if (local === scope || local.startsWith(scope + "/"))
+          covered.add(scope);
       files.push({ path, mode, oid, size: Number(size), cwd });
       if (files.length > 5000)
-        throw new Error("关注范围超过 5000 个文件，请缩小关注目录");
+        throw new Error("关注范围超过 5000 个文件，请缩小关注路径");
     }
     for (const dir of project.directories) {
       if (covered.has(dir)) continue;
@@ -244,9 +246,9 @@ export async function syncRepo(
       );
       if (!known)
         throw new Error(
-          `关注目录不存在或没有已提交的常规文件：${join(project.path, dir)}`,
+          `关注路径不存在或没有已提交的常规文件：${join(project.path, dir)}`,
         );
-      log(`原关注目录已移除或为空：${join(project.path, dir)}`);
+      log(`原关注路径已移除或为空：${join(project.path, dir)}`);
     }
   }
   const focus = ordered.map((p) => [p.name, p.path, [...p.directories].sort()]);

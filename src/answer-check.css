@@ -1,0 +1,110 @@
+.invalid-answer-link,
+.answer-check .warning,
+.answer-check [role="alert"] {
+  color: #9c461e;
+}
+.answer-check {
+  margin: 8px 0 0;
+  font-size: 11px;
+  color: #64748b;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+.answer-check-head {
+  position: relative;
+}
+.answer-check-head > button {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+.answer-check button,
+.answer-check summary,
+.answer-check footer {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  text-align: left;
+  font-size: inherit;
+}
+.answer-check button {
+  padding: 0;
+  color: #315bb2;
+  max-width: 100%;
+}
+.answer-check button:hover {
+  color: #1541a3;
+  text-decoration: underline;
+}
+.answer-check summary {
+  cursor: pointer;
+  list-style: none;
+  flex-wrap: wrap;
+  padding-right: 76px;
+}
+.answer-check summary::-webkit-details-marker {
+  display: none;
+}
+.answer-check summary strong {
+  font-weight: 500;
+  color: #125f57;
+}
+.answer-check summary:hover,
+.answer-check details[open] summary {
+  color: #315bb2;
+}
+.answer-check p {
+  margin: 6px 0;
+}
+.answer-ref {
+  display: flex;
+  gap: 6px;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.answer-ref code {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.answer-ref span,
+.answer-check svg {
+  flex: none;
+}
+.answer-correction {
+  margin-top: 8px;
+  padding-left: 10px;
+  border-left: 2px solid #8ac4b7;
+}
+.answer-correction div {
+  white-space: pre-wrap;
+  color: #344867;
+  font-size: 12px;
+}
+.answer-correction small {
+  font-size: 11px;
+}
+.answer-check textarea {
+  box-sizing: border-box;
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+  font-size: 12px;
+  color: #354967;
+  border: 1px solid #d9e1ed;
+  border-radius: 6px;
+  padding: 8px;
+}
+.answer-check footer {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.answer-check footer span {
+  margin-right: auto;
+}
+.answer-check button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

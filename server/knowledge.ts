@@ -1,5 +1,12 @@
 import { Store, hash, id, now } from "./store.ts";
 import { inScope } from "./repositories.ts";
+import { articleHit, parseQuery, rankArticles } from "./query.ts";
+import { extractVisuals } from "../shared/knowledge-visual.ts";
+import {
+  listInteractive,
+  saveInteractive,
+  type InteractiveInput,
+} from "./knowledge-interactive.ts";
 import type {
   Snapshot,
   KnowledgeArticle,
@@ -38,77 +45,22 @@ export class Knowledge {
     );
   }
   retrieve(snapshot: Snapshot, question: string, limit = 8) {
-    const words =
-      question.toLowerCase().match(/[a-z_]\w{2,}|[\u4e00-\u9fff]{2,}/g) ?? [];
-    const terms = [
-      ...new Set(
-        words.flatMap((word) =>
-          /[\u4e00-\u9fff]/.test(word)
-            ? [...word]
-                .slice(0, 100)
-                .flatMap((_, i) =>
-                  i < word.length - 1 ? [word.slice(i, i + 2)] : [],
-                )
-            : [word],
-        ),
-      ),
-    ].slice(0, 100);
-    return this.list(snapshot.repoId)
-      .filter((a) => a.snapshotId === snapshot.id)
-      .map((article) => {
-        const title = article.title.toLowerCase(),
-          summary = article.summary.toLowerCase(),
-          content = article.content.toLowerCase();
-        const exact = question.toLowerCase().includes(title) ? 50 : 0;
-        const score =
-          exact +
-          terms.reduce(
-            (n, term) =>
-              n +
-              (title.includes(term) ? 6 : 0) +
-              (summary.includes(term) ? 3 : 0) +
-              (content.includes(term) ? 1 : 0),
-            0,
-          );
-        return { article, score };
-      })
-      .sort(
-        (a, b) =>
-          b.score - a.score ||
-          Number(a.article.status === "stale") -
-            Number(b.article.status === "stale") ||
-          b.article.createdAt.localeCompare(a.article.createdAt),
-      )
+    return rankArticles(
+      this.list(snapshot.repoId),
+      snapshot,
+      parseQuery(question),
+      false,
+      true,
+    )
       .slice(0, limit)
       .map((row) => row.article);
   }
   search(snapshot: Snapshot, query: string, includeHistory = false) {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return [];
-    return this.list(snapshot.repoId)
-      .filter(
-        (a) =>
-          (includeHistory || a.snapshotId === snapshot.id) &&
-          `${a.title}\n${a.summary}\n${a.content}`
-            .toLowerCase()
-            .includes(needle),
-      )
+    const q = parseQuery(query);
+    if (!q.needle) return [];
+    return rankArticles(this.list(snapshot.repoId), snapshot, q, includeHistory)
       .slice(0, 40)
-      .map((a) => {
-        const text = `${a.summary}\n${a.content}`;
-        const at = text.toLowerCase().indexOf(needle);
-        return {
-          kind: "knowledge" as const,
-          articleId: a.id,
-          snapshotId: a.snapshotId,
-          title: a.title,
-          path: a.title,
-          line: 1,
-          revision: a.revision,
-          origin: a.origin,
-          text: text.slice(Math.max(0, at - 60), Math.max(0, at - 60) + 240),
-        };
-      });
+      .map(({ article }) => articleHit(article, q));
   }
   proposals(conversationId: string) {
     return this.store
@@ -202,6 +154,57 @@ export class Knowledge {
       .filter((a) => a.seriesId === article.seriesId)
       .sort((a, b) => b.revision - a.revision);
   }
+  interactive(article: KnowledgeArticle) {
+    return listInteractive(this.store, article.id);
+  }
+  attachInteractiveLink(
+    article: KnowledgeArticle,
+    interactive: { id: string; title: string },
+    placementAfter?: string,
+  ) {
+    const link = `[${interactive.title.replace(/[\[\]]/g, "")}](/api/knowledge-interactive/${interactive.id}/view)`;
+    if (article.content.includes(`/api/knowledge-interactive/${interactive.id}/view`))
+      return article;
+    const marker = placementAfter?.trim();
+    let content = article.content;
+    if (marker) {
+      const at = content.indexOf(marker);
+      if (at >= 0) {
+        const end = at + marker.length;
+        content = content.slice(0, end) + `\n\n${link}` + content.slice(end);
+      }
+    }
+    if (content === article.content) content = `${content.trimEnd()}\n\n${link}\n`;
+    return this.store.put("knowledge", { ...article, content });
+  }
+  saveInteractive(
+    snapshot: Snapshot,
+    article: KnowledgeArticle,
+    input: InteractiveInput,
+    origin: "user" | "dsh" = "user",
+  ) {
+    if (
+      origin === "dsh" &&
+      input.references.some(
+        (item) =>
+          !article.references.some(
+            (reference) =>
+              reference.path === item.path &&
+              reference.line === item.line &&
+              reference.evidence === item.evidence,
+          ),
+      )
+    )
+      throw new Error("AI 交互网页的源码引用必须来自同篇知识文章");
+    return saveInteractive(
+      this.store,
+      snapshot,
+      article,
+      input,
+      (bound, references) => this.validateReferences(bound, references),
+      origin,
+    );
+  }
   fingerprint(snapshot: Snapshot) {
     const files = this.store.db
       .prepare("SELECT path,hash FROM files WHERE snapshot=? ORDER BY path")
@@ -234,6 +237,52 @@ export class Knowledge {
         );
     }
   }
+  validateVisuals(
+    snapshot: Snapshot,
+    input: Pick<KnowledgeArticle, "content" | "origin" | "references">,
+  ) {
+    const visuals = extractVisuals(input.content);
+    if (!visuals.length) return;
+    const scopes = snapshot.scopes ?? this.store.repo(snapshot.repoId)?.scopes;
+    const lines = new Map<string, number>();
+    for (const visual of visuals) {
+      for (const item of visual.items) {
+        const { source } = item;
+        if (input.origin === "dsh") {
+          const reference =
+            source &&
+            input.references.find(
+              (r) =>
+                r.path === source.path &&
+                r.line === source.line &&
+                r.evidence.trim(),
+            );
+          if (!reference)
+            throw new Error("AI 图表的每一项都必须绑定本篇文章的源码证据");
+          if ("value" in item) {
+            const literals = reference.evidence.matchAll(
+              /(?<![\w.-])(0x[\da-f]+|(?:0|[1-9]\d*)(?:\.\d+)?(?:e[+-]?\d+)?)(?:u?ll?|llu?|u|f)?(?![\w.])/gi,
+            );
+            if (!Array.from(literals).some((m) => Number(m[1]) === item.value))
+              throw new Error("AI 对比图的数值必须直接出现在对应的源码证据中");
+          }
+        }
+        if (!source) continue;
+        if (!scopes || !inScope(source.path, scopes))
+          throw new Error("图表源码超出当前快照的关注范围");
+        if (!lines.has(source.path))
+          lines.set(
+            source.path,
+            this.store.file(snapshot.id, source.path)?.content.split("\n")
+              .length ?? 0,
+          );
+        if (source.line > lines.get(source.path)!)
+          throw new Error(
+            "图表源码位置无效 · " + source.path + " L" + source.line,
+          );
+      }
+    }
+  }
   save(
     snapshot: Snapshot,
     input: {
@@ -244,11 +293,15 @@ export class Knowledge {
       content: string;
       references: KnowledgeReference[];
       origin: "dsh" | "user";
+      verification?: KnowledgeArticle["verification"];
+      verifiedAt?: string | null;
+      verificationNote?: string;
       sessionId?: string;
       conversationSources?: KnowledgeArticle["conversationSources"];
     },
   ) {
     this.validateReferences(snapshot, input.references);
+    this.validateVisuals(snapshot, input);
     const seriesId =
       input.seriesId ??
       (input.origin === "dsh"
@@ -261,7 +314,7 @@ export class Knowledge {
       previous &&
       (previous.snapshotId !== snapshot.id || previous.origin !== input.origin)
     )
-      throw new Error("知识修订必须保持原始快照与来源；请另存为个人笔记");
+      throw new Error("知识修订必须保持原始快照与来源");
     const article: KnowledgeArticle = {
       ...input,
       id: id(),
@@ -272,6 +325,12 @@ export class Knowledge {
       commit: snapshot.commit,
       buildLabel: snapshot.buildLabel,
       status: "fresh",
+      verification:
+        input.verification ?? (input.origin === "user" ? "verified" : "ai"),
+      verifiedAt: input.verifiedAt ?? null,
+      ...(input.verificationNote
+        ? { verificationNote: input.verificationNote }
+        : {}),
       contextHash: this.fingerprint(snapshot),
       sessionId: input.sessionId ?? null,
       createdAt: now(),

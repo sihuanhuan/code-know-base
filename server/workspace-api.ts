@@ -1,5 +1,7 @@
+import { workSchema } from "./chat-work.ts";
 import type { Express } from "express";
 import { z } from "zod";
+import { isNative, isHeader } from "../shared/source.ts";
 import { Workspace, targetSchema } from "./workspace.ts";
 import { Store } from "./store.ts";
 import { Ai } from "./ai.ts";
@@ -117,6 +119,8 @@ export function workspaceRoutes(
         repoId: z.string(),
         snapshotId: z.string(),
         text: z.string().max(20000),
+        conversationId: z.string().optional(),
+        work: workSchema.optional(),
         context: z.array(focusSchema).max(6).default([]),
         todoId: z.string().optional(),
         patch: z.boolean().optional(),
@@ -137,9 +141,9 @@ export function workspaceRoutes(
     if (!snapshot?.compileDb) throw new Error("请先导入此版本的编译命令");
     const symbol = store
       .symbols(snapshot.id)
-      .find((s) => s.path.endsWith(".c"));
+      .find((s) => isNative(s.path) && !isHeader(s.path));
     if (!symbol)
-      throw new Error("没有可用于语义验证的已索引 C 函数，请检查分析范围");
+      throw new Error("没有可用于语义验证的已索引 C/C++ 函数，请检查分析范围");
     const fingerprint = ai.knowledge.fingerprint(snapshot);
     const workspaceDigest = store.repo(snapshot.repoId)?.lastSync?.digest;
     const result = await repos

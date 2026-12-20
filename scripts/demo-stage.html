@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="UTF-8" />
+  <title>工程知识库 · 功能演示</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #112231;
+      color: white;
+      font-family: "PingFang SC", "Noto Sans CJK SC", sans-serif;
+      overflow: hidden;
+    }
+    iframe {
+      width: 100%;
+      height: calc(100vh - 108px);
+      display: block;
+      border: none;
+      background: white;
+    }
+    footer {
+      display: flex;
+      align-items: center;
+      gap: 34px;
+      height: 108px;
+      padding: 0 48px;
+      border-top: 4px solid #315164;
+    }
+    #count {
+      font: 600 28px monospace;
+      color: #76e3cf;
+    }
+    #topic {
+      font-size: 32px;
+      font-weight: 600;
+    }
+    #caption {
+      font-size: 32px;
+      padding-left: 38px;
+      border-left: 2px solid #426279;
+    }
+    small {
+      margin-left: auto;
+      font-size: 23px;
+      color: #b9cfdc;
+    }
+    #progress {
+      position: fixed;
+      bottom: 104px;
+      left: 0;
+      background: #54dbc1;
+      width: 0;
+      height: 4px;
+      transition: width 0.5s;
+    }
+    #pointer {
+      position: fixed;
+      left: -6px;
+      top: -6px;
+      width: 38px;
+      height: 46px;
+      pointer-events: none;
+      filter: drop-shadow(0 2px 4px #10334455);
+      transition: transform 0.36s cubic-bezier(0.27, 0.45, 0.24, 1);
+    }
+    #focus {
+      position: fixed;
+      pointer-events: none;
+      outline: 4px solid #008b7d;
+      border-radius: 6px;
+      box-shadow: 0 0 0 7px #21c49728;
+      opacity: 0;
+    }
+  </style>
+  <iframe src="/code" title="工程工作台"></iframe>
+  <footer>
+    <span id="count">01</span><strong id="topic">工程知识库</strong
+    ><span id="caption">从阅读源码到验证一次修改</span
+    ><small>教学项目 · 模拟模型回复</small>
+  </footer>
+  <div id="progress"></div>
+  <div id="focus"></div>
+  <svg id="pointer" viewBox="0 0 38 46" xmlns="http://www.w3.org/2000/svg">
+    <path
+      d="M5 4 L33 23 L21 24 L28 38 L20 42 L13 28 L5 36 Z"
+      stroke="white"
+      stroke-width="3"
+      stroke-linejoin="round"
+      fill="#0b504e"
+    />
+  </svg>
+</html>

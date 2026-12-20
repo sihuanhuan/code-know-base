@@ -18,6 +18,8 @@ export default defineConfig({
       HOST: "127.0.0.1",
       COOLDEVICE_DATA: testData,
       COOLDEVICE_TOKEN: "",
+      DSH_BIN: join(process.cwd(), "tests/fixtures/conversation-dsh.cjs"),
+      COOLDEVICE_DELIVERY_CONFIG: "",
     },
   },
   use: {

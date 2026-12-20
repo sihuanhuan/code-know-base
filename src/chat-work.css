@@ -1,0 +1,225 @@
+.cw-tools,
+.cw-proposal header,
+.cw-strip,
+.cw-origin {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+  color: #526580;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.cw-tools button:not(.button),
+.cw-proposal header button,
+.cw-strip button,
+.cw-origin button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #285eb5;
+  max-width: 100%;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.cw-tools button:hover,
+.cw-strip button:hover,
+.cw-origin button:hover {
+  text-decoration: underline;
+}
+.cw-tools select,
+.cw-strip select,
+.dev-origin select {
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  background: white;
+  color: #435978;
+  font-size: 12px;
+  border-radius: 4px;
+  max-width: min(100%, 340px);
+}
+.cw-strip {
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--line);
+  background: #f6f9fe;
+  overflow-wrap: anywhere;
+}
+.cw-strip select {
+  flex: 1;
+  min-width: 80px;
+}
+.cw-tools input,
+.cw-field input,
+.cw-warn input {
+  accent-color: var(--blue);
+  vertical-align: middle;
+  margin: 0;
+}
+.cw-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  opacity: 0;
+  margin-left: auto;
+  height: 18px;
+}
+.cw-actions input {
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+  accent-color: var(--blue);
+  margin: 0;
+}
+.cw-actions button {
+  color: #516984;
+  display: inline-flex;
+  padding: 3px;
+}
+.thread-message:hover .cw-actions,
+.cw-actions:focus-within,
+.cw-actions.cw-visible {
+  opacity: 1;
+}
+.thread-message.cw-chosen {
+  background: #f2f7ff;
+  box-shadow: inset 3px 0 var(--blue);
+}
+.cw-batch {
+  background: #eef5ff;
+  border: 1px solid #cbdffb;
+  border-radius: 6px;
+  padding: 6px 10px;
+  margin-bottom: 6px;
+  gap: 12px;
+}
+.cw-batch button:last-child {
+  margin-left: auto;
+}
+.cw-proposal {
+  border: 1px solid #d4e0f3;
+  border-radius: 6px;
+  background: white;
+  margin: 10px 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  color: #304563;
+}
+.cw-proposal header {
+  background: #f2f6fd;
+  padding: 8px 12px;
+  color: #254a81;
+}
+.cw-proposal header strong {
+  margin-right: auto;
+}
+.cw-field {
+  display: grid;
+  gap: 4px;
+  border-top: 1px solid #edf0f5;
+  padding: 8px 13px;
+}
+.cw-field label {
+  font-size: 12px;
+  font-weight: 500;
+}
+.cw-field ins,
+.cw-field del {
+  display: block;
+  white-space: pre-wrap;
+  padding: 3px 7px;
+  line-height: 1.6;
+  text-decoration: none;
+  max-height: 220px;
+  overflow: auto;
+}
+.cw-field ins {
+  color: #20604a;
+  background: #ecf8f2;
+  border-left: 2px solid #62ae8b;
+}
+.cw-field del {
+  color: #914d45;
+  background: #fff2ee;
+  border-left: 2px solid #df927e;
+}
+.cw-field textarea {
+  width: 100%;
+  font: inherit;
+  padding: 6px;
+  border-radius: 4px;
+  border: 1px solid #ccd8ed;
+  resize: vertical;
+}
+.cw-proposal footer,
+.cw-proposal > p,
+.cw-warn,
+.cw-proposal > small {
+  display: flex;
+  gap: 8px;
+  padding: 8px 12px;
+  margin: 0;
+  align-items: center;
+}
+.cw-proposal > p,
+.cw-warn {
+  color: #8b4d13;
+}
+.cw-origin {
+  margin-bottom: 8px;
+}
+.full-chat .cw-select {
+  border-top: 1px solid var(--line);
+  padding: 6px 12px;
+}
+.cw-strip .cw-current {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 260px;
+}
+.cw-more {
+  position: relative;
+}
+.cw-more > summary {
+  cursor: pointer;
+}
+.cw-more > div {
+  display: grid;
+  position: absolute;
+  z-index: 10;
+  right: 0;
+  top: 100%;
+  background: white;
+  border: 1px solid var(--line);
+  padding: 12px;
+  gap: 10px;
+  width: 260px;
+  max-height: 260px;
+  overflow: auto;
+  box-shadow: 0 5px 14px #15244114;
+}
+.cw-more pre {
+  white-space: pre-wrap;
+  font: 12px/1.6 monospace;
+}
+.cw-tools button:disabled {
+  opacity: 0.6;
+}
+.chat-dock .cw-tools button {
+  line-height: 1.6;
+}
+.cw-meta {
+  font-size: 12px;
+  color: #63758d;
+}
+.cw-meta summary {
+  cursor: pointer;
+}
+.cw-meta pre {
+  white-space: pre-wrap;
+  max-height: 240px;
+  overflow: auto;
+}
+.cw-select strong {
+  margin-right: auto;
+}

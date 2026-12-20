@@ -1,0 +1,94 @@
+.reading-marks {
+  width: min(500px, calc(100vw - 28px));
+  max-height: min(640px, 85dvh);
+  margin: auto;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: #364861;
+  box-shadow: 0 12px 42px #22385326;
+  font-size: 13px;
+}
+.reading-marks::backdrop {
+  background: #1d2c423d;
+}
+.reading-marks header,
+.reading-marks footer,
+.reading-mark-items > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.reading-marks header {
+  margin-bottom: 14px;
+}
+.reading-marks header button {
+  margin-left: auto;
+}
+.reading-marks small,
+.reading-marks p {
+  color: #71819a;
+}
+.reading-marks p[role="alert"] {
+  color: #bc3e3e;
+  overflow-wrap: anywhere;
+}
+.reading-marks footer {
+  justify-content: flex-end;
+  margin: 8px 0 12px;
+}
+.reading-marks input,
+.reading-marks textarea {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+  resize: vertical;
+}
+.reading-marks code {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  color: #3765b9;
+}
+.reading-marks button:not(.button) {
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  padding: 6px;
+}
+.reading-marks button:not(.button):hover {
+  background: #e8f0ff;
+  color: #315da7;
+}
+.reading-mark-items {
+  max-height: 35dvh;
+  overflow: auto;
+  margin-top: 8px;
+}
+.reading-mark-items > div {
+  border-bottom: 1px solid var(--line);
+  padding: 3px;
+}
+.reading-mark-items > div[aria-current="true"] {
+  background: #f2f6fc;
+}
+.reading-marks .reading-mark-link:not(.button) {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+}
+.reading-mark-link span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

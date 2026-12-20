@@ -562,12 +562,6 @@
   font-size: 10px;
   flex-shrink: 0;
 }
-.onboarding-card.compact {
-  margin-bottom: 10px;
-}
-.onboarding-card.compact .onboarding-heading {
-  padding: 10px 15px;
-}
 .onboarding-next {
   padding: 10px 15px;
   margin: 0;

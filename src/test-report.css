@@ -1,0 +1,115 @@
+.qa-report {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.qa-report button,
+.qa-report a {
+  color: var(--blue);
+  font: inherit;
+  text-decoration: none;
+}
+.qa-report button {
+  padding: 5px 7px;
+  border-radius: 4px;
+}
+.qa-report button:hover,
+.qa-report button[aria-pressed="true"] {
+  background: #edf3ff;
+}
+.qa-report button[aria-pressed="true"] {
+  box-shadow: inset 0 -2px var(--blue);
+}
+.qa-report button:disabled {
+  opacity: 0.45;
+}
+.qa-report .qa-actions {
+  max-width: 100%;
+  min-width: 0;
+}
+.qa-report .qa-tools select {
+  max-width: min(540px, 100%);
+}
+.qa-report header {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr));
+  gap: 7px 14px;
+  padding: 15px 18px 8px;
+  color: #647792;
+  font-size: 11px;
+}
+.qa-report h3 {
+  grid-column: 1/-1;
+  color: #304768;
+  font-size: 15px;
+  margin: 0;
+}
+.qa-report small {
+  font-size: 11px;
+  font-weight: 400;
+}
+.qa-report-counts {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  padding: 8px 12px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.qa-report-counts b {
+  padding-left: 4px;
+  font-size: 14px;
+}
+.qa-report [data-status="PASS"] {
+  color: #177753;
+}
+.qa-report [data-status="FAIL"],
+.qa-report [data-status="ERROR"] {
+  color: #bd4446;
+}
+.qa-report [data-status="BLOCKED"] {
+  color: #945600;
+}
+.qa-report-result {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 10px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.qa-report-result button {
+  text-align: left;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.qa-report-result code,
+.qa-report-result span {
+  color: #7588a5;
+}
+.qa-report-result pre,
+.qa-report-result a {
+  grid-column: 1/-1;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 0;
+  font-size: 11px;
+  white-space: pre-wrap;
+  max-height: 180px;
+  overflow: auto;
+}
+.qa-report-result pre {
+  display: block;
+  line-height: 1.6;
+}
+.qa-report-simulation,
+.qa-report-base {
+  padding: 8px 18px;
+  background: #fff6e3;
+  color: #87500e;
+}
+.qa-report-base {
+  background: #f6f8fc;
+  color: #546884;
+}
