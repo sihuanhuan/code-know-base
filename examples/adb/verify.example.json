@@ -1,0 +1,10 @@
+{
+  "enabled": false,
+  "repoId": "example-repo",
+  "device": "lab-a",
+  "serial": "",
+  "model": "",
+  "fingerprint": "",
+  "changeHash": "",
+  "flashReference": ""
+}

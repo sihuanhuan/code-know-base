@@ -18,6 +18,8 @@
     "src",
     "tests",
     "scripts/demo.ts",
+    "scripts/workspace-fingerprint.ts",
+    "scripts/benchmark.ts",
     "vite.config.ts",
     "playwright.config.ts"
   ]

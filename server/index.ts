@@ -1,3 +1,10 @@
+import {refreshShared} from "./shared-dsh.ts";
+import { registerEngineeringRecords } from "./engineering-records.ts";
+import { registerNativeDsh } from "./native-dsh.ts";
+import { registerModuleKnowledge } from "./module-knowledge.ts";
+import { registerAgentAccess } from "./agent-access.ts";
+import { registerProposalRoutes } from "./agent-proposals.ts";
+import { checkDevelopmentRoot } from "./development-source.ts";
 import { conversationRoutes } from "./conversation-api.ts";
 import { workSchema } from "./chat-work.ts";
 import "dotenv/config";
@@ -32,7 +39,7 @@ import { Ai } from "./ai.ts";
 import { resolveContext, focusSchema, articleLinks } from "./context.ts";
 import { Workspace } from "./workspace.ts";
 import { workspaceRoutes } from "./workspace-api.ts";
-import { projectsSchema } from "./repo-sync.ts";
+import { projectsSchema, workspaceRoot } from "./repo-sync.ts";
 import { acceptedTime, isCandidate } from "../shared/todos.ts";
 import {
   interactiveInput,
@@ -57,16 +64,7 @@ export async function createApplication(
   const store = new Store(join(data, "knowledge.sqlite")),
     jobs = new Jobs(store),
     repos = new Repositories(data, store, jobs);
-  const dsh = new Dsh(
-    process.env.DSH_PATCH === "none"
-      ? undefined
-      : resolve(
-          process.env.DSH_PATCH ||
-            fileURLToPath(
-              new URL("../config/dsh-headless.yml", import.meta.url),
-            ),
-        ),
-  );
+  const dsh = new Dsh(data, store);
   const ai = new Ai(store, repos, jobs, dsh),
     app = express();
   if (options.seed !== false) await repos.seed();
@@ -146,6 +144,17 @@ export async function createApplication(
   registerCompare(app, store);
   registerEvidence(app, store);
   registerStorage(app, data);
+  const closeAccess = await registerAgentAccess(
+    app,
+    store,
+    data,
+    undefined,
+    token,
+  );
+  registerProposalRoutes(app, store);
+  registerEngineeringRecords(app, store);
+  const closeNative = registerNativeDsh(app, store, repos);
+  registerModuleKnowledge(app, store, repos, ai, jobs);
   registerAnswerCheck(app, store);
   registerLibrary(app, store);
   registerMarks(app, store, repos);
@@ -204,13 +213,25 @@ export async function createApplication(
       timezone: "Asia/Shanghai",
     }),
   );
-  app.get("/api/repos/:id", (req, res) => {
+  app.get("/api/repos/:id", async (req, res) => {
     const repo = getRepo(req.params.id);
     res.json({
       repo,
+      paths: {
+        baseline:
+          repo.kind === "repo"
+            ? workspaceRoot(data, repo)
+            : repos.mirror(repo.id),
+        snapshots: join(data, "snapshots"),
+      },
       snapshots: store.snapshots(repo.id),
       todos: store.todos(repo.id),
-      conversations: store.conversations(repo.id),
+      conversations: await Promise.all(store.conversations(repo.id).map(c=>refreshShared(store,data,c))),
+      conversationLinks: store
+        .all<import("../shared/conversation-work.ts").ThreadLink>(
+          "conversation-link",
+        )
+        .filter((l) => l.repoId === repo.id),
       jobs: store.jobs().filter((j) => j.repoId === repo.id),
     });
   });
@@ -251,6 +272,20 @@ export async function createApplication(
             : null,
       }),
     );
+  });
+  app.put("/api/repos/:id/development-root", async (req, res) => {
+    const repo = getRepo(req.params.id);
+    const input = z.string().trim().max(4096).parse(req.body.path);
+    const snapshot =
+      repo.currentSnapshot && store.snapshot(repo.currentSnapshot);
+    if (!snapshot) throw new Error("请先同步基线");
+    const developmentRoot = input
+      ? await checkDevelopmentRoot(repos, snapshot, input)
+      : undefined;
+    const current = getRepo(repo.id);
+    if (current.currentSnapshot !== snapshot.id)
+      throw new Error("基线已更新，请刷新后重试");
+    res.json(store.put("repo", { ...current, developmentRoot }));
   });
   app.put("/api/repos/:id/projects", (req, res) => {
     const repo = repos.changeProjects(
@@ -554,14 +589,14 @@ export async function createApplication(
       const placeholders = ids.map(() => "?").join(",");
       store.db
         .prepare(
-          `DELETE FROM records WHERE kind='knowledge-interactive' AND (articleId IN (${placeholders}) OR seriesId=?)`,
+          `DELETE FROM records WHERE kind='knowledge-interactive' AND json_extract(data,'$.repoId')=? AND (json_extract(data,'$.articleId') IN (${placeholders}) OR json_extract(data,'$.seriesId')=?)`,
         )
-        .run(...ids, article.seriesId);
+        .run(article.repoId, ...ids, article.seriesId);
       store.db
         .prepare(
-          `DELETE FROM records WHERE kind='knowledge' AND (id IN (${placeholders}) OR json_extract(data,'$.seriesId')=?)`,
+          `DELETE FROM records WHERE kind='knowledge' AND json_extract(data,'$.repoId')=? AND (id IN (${placeholders}) OR json_extract(data,'$.seriesId')=?)`,
         )
-        .run(...ids, article.seriesId);
+        .run(article.repoId, ...ids, article.seriesId);
       store.db.exec("COMMIT");
     } catch (error) {
       store.db.exec("ROLLBACK");
@@ -584,7 +619,10 @@ export async function createApplication(
       res.redirect(item.url!);
       return;
     }
-    res.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:");
+    res.setHeader(
+      "Content-Security-Policy",
+      "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:",
+    );
     res.type("html").send(item.html);
   });
   app.post("/api/knowledge/:id/interactive", (req, res) => {
@@ -608,13 +646,13 @@ export async function createApplication(
     if (!article) throw new Error("知识修订不存在");
     const snapshot = getSnapshot(current.snapshotId);
     const item = updateInteractive(
-        store,
-        current,
-        snapshot,
-        article,
-        interactiveInput.parse(req.body),
-        (bound, references) => ai.knowledge.validateReferences(bound, references),
-      );
+      store,
+      current,
+      snapshot,
+      article,
+      interactiveInput.parse(req.body),
+      (bound, references) => ai.knowledge.validateReferences(bound, references),
+    );
     res.json({ item, article });
   });
   app.post("/api/knowledge/:id/interactive/:interactiveId/link", (req, res) => {
@@ -633,7 +671,9 @@ export async function createApplication(
     const input = z
       .object({ placementAfter: z.string().trim().max(2000).optional() })
       .parse(req.body ?? {});
-    res.json(ai.knowledge.attachInteractiveLink(article, item, input.placementAfter));
+    res.json(
+      ai.knowledge.attachInteractiveLink(article, item, input.placementAfter),
+    );
   });
   app.delete("/api/knowledge-interactive/:id", (req, res) => {
     const current = store.get<import("./types").KnowledgeInteractive>(
@@ -642,7 +682,9 @@ export async function createApplication(
     );
     if (!current) throw new Error("交互网页不存在");
     store.db
-      .prepare("DELETE FROM records WHERE kind='knowledge-interactive' AND id=?")
+      .prepare(
+        "DELETE FROM records WHERE kind='knowledge-interactive' AND id=?",
+      )
       .run(current.id);
     res.status(204).end();
   });
@@ -678,15 +720,12 @@ export async function createApplication(
       content: input.content,
       references: existing?.references ?? [],
       origin: existing?.origin ?? "user",
-      verification:
-        existing?.origin === "dsh"
-          ? existing.verification === "ai"
-            ? "partial"
-            : existing.verification
-          : "verified",
+      verification: existing?.origin === "dsh" ? "partial" : "verified",
       verifiedAt: existing?.origin === "dsh" ? now() : existing?.verifiedAt,
       verificationNote:
-        existing?.origin === "dsh" ? "用户编辑后自动标记为部分人工校验" : existing?.verificationNote,
+        existing?.origin === "dsh"
+          ? "用户编辑后自动标记为部分人工校验"
+          : existing?.verificationNote,
       sessionId: existing?.sessionId ?? undefined,
       conversationSources: existing?.conversationSources,
     });
@@ -753,12 +792,16 @@ export async function createApplication(
         : await resolveContext(store, repos, snapshot, input.context);
     if (fingerprint !== ai.knowledge.fingerprint(getSnapshot(input.snapshotId)))
       throw new Error("构建上下文已变更，请重新发送问题");
+    if(input.conversationId){
+      const c=store.get<Conversation>("conversation",input.conversationId)
+      if(c?.repoId===input.repoId && c.snapshotId===snapshot.id)await refreshShared(store,data,c,true)
+    }
     res.status(202).json(ai.startChat({ ...input, context }));
   });
-  app.get("/api/conversations/:id", (req, res) => {
+  app.get("/api/conversations/:id", async (req, res) => {
     const c = store.get<Conversation>("conversation", req.params.id);
     if (!c) throw new Error("对话不存在");
-    res.json(c);
+    res.json(await refreshShared(store,data,c));
   });
   app.get("/api/conversations/:id/knowledge", (req, res) => {
     const conversation = store.get<Conversation>("conversation", req.params.id);
@@ -1020,6 +1063,8 @@ export async function createApplication(
     workflows,
     close: () => {
       clearInterval(scheduler);
+      closeNative();
+      closeAccess();
       jobs.events.off("change", updateWorkspace);
       repos.close();
     },

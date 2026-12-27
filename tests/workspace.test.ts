@@ -418,7 +418,8 @@ test("chat preview performs no model work, matches submitted materials, and fail
     actualPrompt = "";
   runtime.ai.dsh.run = async (options) => {
     calls++;
-    actualPrompt = options.prompt;
+    assert.equal(options.prompt, input.text);
+    actualPrompt = options.instructions! + options.prompt;
     return { sessionId: "controlled", text: "需要进一步验证，不能推定正确。" };
   };
   try {
@@ -429,19 +430,14 @@ test("chat preview performs no model work, matches submitted materials, and fail
     assert.ok(!("actualCost" in trace));
     assert.ok(
       trace.materials.some(
-        (m) =>
-          m.kind === "knowledge" &&
-          m.articleId === article.id &&
-          m.truncated &&
-          m.stale,
+        (m) => m.kind === "focus" && m.articleId === article.id && m.stale,
       ),
     );
-    assert.ok(
-      trace.materials.some(
-        (m) => m.kind === "focus" && m.articleId === article.id,
-      ),
+    assert.equal(
+      trace.materials.some((m) => m.kind === "knowledge" || m.kind === "code"),
+      false,
     );
-    assert.ok(trace.omitted.length >= 5);
+    assert.match(trace.omitted[0].reason, /按需读取/);
     assert.match(trace.notice, /不证明模型逐字阅读/);
     const response = await request("/chat", input);
     assert.equal(response.status, 202);
@@ -458,7 +454,11 @@ test("chat preview performs no model work, matches submitted materials, and fail
       conversation.messages[0].trace!.promptCharacters,
       actualPrompt.length,
     );
-    assert.match(actualPrompt, /尚未进行实际构建和硬件验证/);
+    assert.ok(actualPrompt.includes(article.id));
+    assert.doesNotMatch(
+      actualPrompt,
+      /尚未进行实际构建和硬件验证|需要验证的背景材料/,
+    );
     assert.equal(calls, 1);
     runtime.ai.dsh.run = async () => {
       throw new Error("模型调用失败");

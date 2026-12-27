@@ -43,8 +43,11 @@ flowchart LR
   Index --> DB
   API --> LSP[clangd / 编译数据库]
   Jobs --> Adapter[dsh 适配层]
-  Adapter --> CLI[dsh headless]
-  CLI --> Source[只读分析快照]
+  Adapter --> CLI[dsh ACP v1]
+  Adapter -->|共享问答| Plugin[Codebase 插件 · dsh Web 3080]
+  Plugin --> MCP
+  External[外部 Agent] -->|stdio 或 HTTP| MCP
+  CLI --> MCP[只读工程 MCP] --> Source[固定分析快照]
   CLI --> Results[结构化结果 / 对话 / diff]
   Results --> Validate[Schema / 证据 / diff 检查]
   Validate --> DB
@@ -52,26 +55,19 @@ flowchart LR
 
 前后端使用 TypeScript；单进程 Express 服务同时提供 API 和网站。SQLite WAL + FTS5 满足个人部署，不引入 Redis、Neo4j 或外部向量数据库。Monaco 与 worker 本地打包，不依赖在线编辑器 CDN。
 
-`Repositories` 管源码和构建数据库，`ClangdClient` 管 LSP，`Ai` 管分析流程，`Dsh` 只处理进程协议。业务数据不直接依赖 dsh 的内部 session 存储格式。
+`Repositories` 管源码和构建数据库，`ClangdClient` 管 LSP，`Ai` 管分析流程，`Dsh` 只处理进程协议。原生历史的格式依赖集中在会话适配层。
 
-## 4. dsh 集成方式
+## 4. dsh 接入
 
-已验证本机 `dsh 0.2.2-rc.5` 支持：
+开启共享模式后，网站通过本机 Unix socket 请求 [Codebase 插件](NATIVE-DSH.md) 管理工程问答，dsh Web 持有会话写锁。工作区路径按工程与快照分隔。插件在专属预设中挂载只读 MCP，用户原话、系统指令和按需查询的证据分开传递。后台任务和独立开发讨论继续使用 ACP。[其他 Agent](MCP.md) 可单独连接 MCP，保留各自的会话和开发目录。
 
-- `dsh headless --json`：单任务运行，stdout 为 NDJSON。
-- `--session-id`：沿用持久化会话；必须使用相同的真实工作目录。
-- `--permission-mode read-only --approval-policy never`：无人值守分析时不等待交互审批。
-- `dsh sdk`：stdio JSON-RPC，作为后续交互权限审批和实时问答的升级接口。
+默认隔离模式下，网站问答、后台分析、知识提炼和补丁建议通过 dsh ACP v1 运行。兼容性测试使用 dsh 0.2.2-rc.5。服务账号需能运行 `dsh --version` 并配置模型凭据，也可设置 `DEEPSEEK_API_KEY`。无需启动 dsh web。
 
-首版通过 `spawn(argv, shell=false)` 启动 headless，以 stdin 传递任务。解析 `session`、`status`、`tool_call`、`final` 等事件，正确处理跨 Buffer 的 UTF-8 和 NDJSON 分帧。
+在 [dsh 会话](NATIVE-DSH.md) 中创建、续聊和取消原生会话，按需选择消息转入工程讨论。原生会话与后台会话使用不同的专用日志目录。旧工程消息继续可读，切换通道后首次续聊会新建会话并带入最近六条消息片段。网站不导入个人 dsh 历史。
 
-成功同时要求：进程退出码为 0、存在 `final`、`final.reason.kind === completed`、有效最终文本。只收到 session 或格式合法的 final 不代表成功。
+隔离 ACP 进程启动时加载 `config/dsh-native.yml`，禁用命令、内置文件读写等工具。工程查询使用只读 MCP。后台可用 `DSH_PATCH` 指定额外的可信配置文件，留空或填 `none` 只关闭额外配置。升级前请核对工具清单与会话格式。
 
-该版本 headless 的文本事件在消息提交时出现，不能当作逐 token 流。应用不保存或展示隐藏推理，不在任务记录保存完整工具结果。模型名称未出现在 headless 事件协议中，分析元数据明确记录“profile 选择，协议未暴露”，不猜测模型。
-
-应用单次 overlay 重新启用 credential 服务，读取用户在 dsh web 配置的 API；不修改全局 profile，不复制 API key。后续可用独立 DSH_HOME 隔离业务会话，但需另行准备凭据，不能直接换 home 后假定旧 session 仍存在。
-
-本机已验证真实 `DSH_OK`、6 个函数分析、3 个证据匹配的候选 TODO、同 session 两版补丁修订和知识库问答。两版补丁分别通过适用性检查，原始样例源码未改变。dsh 仍处于 developer preview，适配版本固定记录，升级后应先跑协议和实际调用回归。
+服务只接受 end_turn 和非空回答。调用方继续校验结构、证据和补丁。ACP 工具状态和回答事件可用于展示，不能推断逐 token 耗时。
 
 ## 5. 源码、索引、知识数据的边界
 
@@ -218,7 +214,7 @@ read-only 选项和应用层路径检查不是完整的多租户操作系统隔�
 ## 15. 参考
 
 - [DeepSeek Harness 架构](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/architecture.md)
-- [dsh headless](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/bundle/headless)
+- [原生会话适配](NATIVE-DSH.md)
 - [dsh SDK profile](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/bundle/sdk-app)
 - [clangd 编译命令模型](https://clangd.llvm.org/design/compile-commands)
 - [Linux 使用 LLVM 构建](https://docs.kernel.org/kbuild/llvm.html)

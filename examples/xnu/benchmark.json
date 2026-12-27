@@ -1,0 +1,22 @@
+[
+  {
+    "id": "definition",
+    "query": "thread_setrun",
+    "expected": [{ "path": "xnu/osfmk/kern/sched_prim.c", "line": 5412 }]
+  },
+  {
+    "id": "scheduler",
+    "query": "如何理解 thread_select 的调度流程",
+    "keywords": ["thread_select","sched_clutch_choose_thread"],
+    "expected": [
+      { "path": "xnu/osfmk/kern/sched_prim.c", "line": 2328 },
+      { "path": "xnu/osfmk/kern/sched_clutch.c", "line": 3393 }
+    ]
+  },
+  {
+    "id": "thermal",
+    "query": "温控与热保护",
+    "keywords": ["thermal"],
+    "expected": [{ "path": "xnu/iokit/Kernel/IOPMrootDomain.cpp", "line": 8539 }]
+  }
+]

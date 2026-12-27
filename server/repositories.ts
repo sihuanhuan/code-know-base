@@ -7,7 +7,7 @@ import {
   rm,
   cp,
 } from "node:fs/promises";
-import { resolve, join, relative, isAbsolute, dirname } from "node:path";
+import { resolve, join, relative, isAbsolute, dirname, sep } from "node:path";
 import { homedir } from "node:os";
 import { Store, id, now, hash } from "./store.ts";
 import { command } from "./process.ts";
@@ -31,6 +31,18 @@ import type {
   Patch,
   ProjectScope,
 } from "./types.ts";
+
+function contains(parent: string, child: string) {
+  const path = relative(parent, child);
+  return path !== ".." && !path.startsWith(".." + sep) && !isAbsolute(path);
+}
+
+export function rejectOverlap(a: string, b: string) {
+  if (contains(a, b) || contains(b, a))
+    throw new Error(
+      "开发目录必须独立，不能与数据目录、同步源或其他开发目录重叠",
+    );
+}
 
 export function safePath(path: string) {
   if (
@@ -143,6 +155,10 @@ export class Repositories {
     if (isAbsolute(source)) {
       const root = await realpath(source),
         location = relative(root, this.data);
+      source = root;
+      for (const other of this.store.all<Repo>("repo"))
+        if (other.developmentRoot) rejectOverlap(root, other.developmentRoot);
+      if (existing) rejectOverlap(root, this.data);
       if (!location || (!location.startsWith("..") && !isAbsolute(location)))
         throw new Error(
           "知识数据目录不能位于被分析的原始仓库内部；请通过 COOLDEVICE_DATA 指定外部目录",

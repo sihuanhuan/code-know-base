@@ -1,12 +1,16 @@
 # Codebase · 工程知识工作台
 
-[打开交互导览](http://127.0.0.1:4310/guide.html) 或点网站侧栏「功能导览」。12 个章节共用调度延迟诊断样例，支持手动操作、连续播放和按章节跳转。示例独立运行，不调用 dsh 或工程接口。执行 `npm run guide:export` 可生成离线单文件 `dist/guide.html`，生产构建也会自动生成。
+[打开交互导览](http://127.0.0.1:4310/guide.html) 或点网站侧栏「功能导览」。12 章基础流程与 [6 章工程协作](http://127.0.0.1:4310/guide.html#v2-agents)共用调度延迟诊断样例，支持手动操作、连续播放和按章节跳转。示例独立运行，不调用 dsh 或工程接口。执行 `npm run guide:export` 可生成离线单文件 `dist/guide.html`，生产构建也会自动生成。
 
 [自动录制演示](docs/DEMO.md) 用 Playwright 在临时项目中操作真实界面。执行 `npm run demo:record` 可生成 2560×1440 视频和章节时间表，内容覆盖代码阅读、从闲聊整理知识与任务、修订计划、补丁校验及测试。
 
 面向多仓工程的个人代码知识工作台。使用 **DeepSeek Harness（dsh）** 执行分析、问答和补丁建议；支持需求规划、隔离开发与交付验证。原始 Git 仓库、代码快照、AI 数据、TODO 和 diff 分离保存。
 
 默认使用通用配额服务教学样例。接入真实工程请看 [Repo 接入与编译](docs/REPO.md)。
+
+[区分固定基线与独立开发目录](docs/DEV-WORKSPACE.md) · [Codex、Claude Code、OpenCode 与 dsh 的 MCP 配置](docs/MCP.md) · [安装 dsh Web 插件](docs/NATIVE-DSH.md)
+
+[检索评测](docs/BENCHMARK.md) · [XNU 任务与运行结果](examples/xnu/BENCHMARK.md)
 
 ## 启动
 
@@ -17,7 +21,7 @@ npm ci
 npm run dev
 ```
 
-访问 <http://127.0.0.1:4310>。知识库在 `/knowledge`，独立问答在 `/chat`。在「项目与设置」连接现有 Repo 工程、从 Manifest 新建工作区，或连接单 Git 仓库。
+访问 <http://127.0.0.1:4310>。知识库在 `/knowledge`，统一会话在 `/chat`。在「项目与设置」连接现有 Repo 工程、从 Manifest 新建工作区，或连接单 Git 仓库。
 
 生产构建：
 
@@ -32,12 +36,17 @@ npm start
 
 | 文档 | 内容 |
 | --- | --- |
+| [原生会话](docs/NATIVE-DSH.md) | 会话恢复、终端续聊与讨论选段 |
+| [Agent 接入](docs/MCP.md) · [提案](docs/AGENT-PROPOSALS.md) | 本机与远程客户端、按工程授权、人工审核 |
+| [图谱查询](docs/GRAPH-TOOLS.md) · [模块知识](docs/MODULE-KNOWLEDGE.md) | 跨版本影响、覆盖缺口与证据复核 |
+| [工程记录](docs/ENGINEERING-RECORDS.md) · [ADB 示例](docs/ADB-VERIFY.md) | 决策、变更和验证回执 |
 | [工作台使用说明](docs/WORKSPACE.md) | 分类搜索、上下文会话、阅读恢复、关注/复核/收件箱及接入引导 |
 | [四批功能验收表](docs/CAPABILITY-AUDIT.md) | 12 项功能入口、覆盖范围、测试依据和剩余限制 |
 | [研发工作台](docs/DEVELOPMENT.md) | 对话建需求、提案与分支、决策锁定、隔离变更及交付授权 |
 | [交付适配器](docs/DELIVERY.md) | 提交、构建、下载、烧录与设备验证协议 |
 | [知识图表](docs/KNOWLEDGE-VISUALS.md) | 对比图、交互状态演示、证据与模型约束 |
-| [数据目录备份与恢复](docs/BACKUP.md) | 空间统计、离线备份、校验与恢复演练 |
+| [数据目录备份与恢复](docs/BACKUP.md) | 保留预览、在线数据库备份、离线全量备份与恢复演练 |
+| [目标架构与功能范围](docs/TARGET-ARCHITECTURE.md) | 产品边界、架构图、优先级与迁移验收 |
 | [设计与架构](docs/DESIGN.md) | 模块、数据流、索引与知识流程，以及设计取舍 |
 | [设计约束](docs/CONSTRAINTS.md) | 后续改动必须保留的契约、验证入口和当前限制 |
 | [维护与交接手册](docs/MAINTENANCE.md) | 模块定位、日常运维、排障、备份恢复、升级回滚 |
@@ -49,27 +58,13 @@ npm start
 
 ## dsh 接入
 
-本机实际验证版本：`0.2.2-rc.5`。
+默认隔离模式下，网站问答、后台分析、知识提炼和补丁建议通过 dsh ACP v1 运行。兼容性测试使用 dsh 0.2.2-rc.5。服务账号需能运行 `dsh --version` 并配置模型凭据，也可设置 `DEEPSEEK_API_KEY`。默认无需启动 dsh web。
 
-```sh
-dsh headless --help
-dsh sdk --help
-```
+要与 3080 双向续聊，在 dsh Web「插件 → 添加插件」中选择本项目的 `plugins/codebase` 目录，安装并启用「Codebase 工程助手」。网站设置 `COOLDEVICE_SHARED_DSH=1`。安装后直接运行 `dsh web` 即可。两端需指向同一数据目录，参见[插件配置与隔离边界](docs/NATIVE-DSH.md)。
 
-首版采用 headless CLI：
+在 [会话 → dsh 原生会话](docs/NATIVE-DSH.md) 中创建、续聊和取消原生会话，按需选择消息转入工程讨论。原生会话与后台会话使用不同的专用日志目录。旧工程消息继续可读，切换通道后首次续聊会新建会话并带入最近六条消息。网站不导入个人 dsh 历史。
 
-```sh
-dsh headless --patch /absolute/path/to/config/dsh-headless.yml \
-  --json --permission-mode read-only --approval-policy never - < task.txt
-```
-
-后续轮次追加 `--session-id <本次返回的ID>`，并保持相同工作目录。网站已经保存对话与对应 session，无需手动管理。
-
-该版本的 headless profile 默认关闭 credential 服务，直接运行可能无法读取在 `dsh web` 中配置的 API。应用的单次启动 overlay 重新启用该服务并限制无关工具，**不复制密钥、不改全局配置**。本机已通过该方式实际获得 `DSH_OK`，并验证了真实函数分析。
-
-也可通过启动环境或应用私有 `.env` 设置 `DEEPSEEK_API_KEY`。如果不希望启用 overlay，设置 `DSH_PATCH=none`。自定义 overlay 可使用绝对路径 `DSH_PATCH=/path/to/overlay.yml`。
-
-`dsh sdk` 的 stdio JSON-RPC 模式已确认存在，留作后续实时审批、提问和更细粒度流式 UI 的升级路径；当前不依赖它的内部 API。
+隔离 ACP 进程启动时加载 `config/dsh-native.yml`，禁用命令、内置文件读写等工具。工程查询使用只读 MCP。后台可用 `DSH_PATCH` 指定额外的可信配置文件，留空或填 `none` 只关闭额外配置。升级前请核对工具清单与会话格式。
 
 ## 已实现
 

@@ -19,15 +19,63 @@ export const now = () => new Date().toISOString();
 export const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 export class Store {
   db: DatabaseSync;
-  constructor(path: string) {
+  constructor(
+    path: string,
+    options: { readOnly?: boolean; mustExist?: boolean } = {},
+  ) {
+    if (options.mustExist && !options.readOnly) {
+      const db = new DatabaseSync(path, { readOnly: true });
+      try {
+        db.prepare("SELECT id FROM records LIMIT 1").get();
+      } finally {
+        db.close();
+      }
+    }
+    if (options.readOnly) {
+      this.db = new DatabaseSync(path, { readOnly: true });
+      this.checkVersion();
+      return;
+    }
+    if (options.mustExist) {
+      this.db = new DatabaseSync(path);
+      this.checkVersion();
+      this.db.exec("PRAGMA busy_timeout=3000; PRAGMA foreign_keys=ON;");
+      return;
+    }
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
-    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
+    const version = this.checkVersion();
+    this.db
+      .exec(`PRAGMA busy_timeout=3000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
       CREATE TABLE IF NOT EXISTS records (kind TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(kind,id));
       CREATE TABLE IF NOT EXISTS files (snapshot TEXT NOT NULL, path TEXT NOT NULL, content TEXT NOT NULL, hash TEXT NOT NULL, PRIMARY KEY(snapshot,path));
       CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING fts5(snapshot UNINDEXED,path,content,tokenize='trigram');
       CREATE TABLE IF NOT EXISTS symbols (snapshot TEXT NOT NULL,id TEXT NOT NULL,data TEXT NOT NULL,PRIMARY KEY(snapshot,id));
       CREATE TABLE IF NOT EXISTS edges (snapshot TEXT NOT NULL,data TEXT NOT NULL);`);
+    if (version < 1) {
+      this.db.exec("BEGIN IMMEDIATE");
+      try {
+        this.db.exec(`
+          CREATE INDEX IF NOT EXISTS records_by_snapshot ON records(kind,json_extract(data,'$.repoId'),json_extract(data,'$.snapshotId'));
+          CREATE INDEX IF NOT EXISTS edges_by_snapshot ON edges(snapshot);
+          PRAGMA user_version=1;
+          COMMIT;
+        `);
+      } catch (e) {
+        this.db.exec("ROLLBACK");
+        throw e;
+      }
+    }
+  }
+  private checkVersion() {
+    const version = Number(
+      this.db.prepare("PRAGMA user_version").get()!.user_version,
+    );
+    if (version > 1) {
+      this.db.close();
+      throw new Error("数据库版本比应用更新，请升级应用或恢复匹配的备份");
+    }
+    return version;
   }
   all<T>(kind: string, limit = 1000000): T[] {
     return (

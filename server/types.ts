@@ -20,6 +20,7 @@ export interface Repo {
   manifest?: string;
   projects?: ProjectScope[];
   lastSync?: RepoSync;
+  developmentRoot?: string;
   id: string;
   name: string;
   source: string;
@@ -265,6 +266,11 @@ export interface ChatAttachment {
   truncated: boolean;
 }
 export interface Conversation {
+  sharedSnapshot?:string;
+  sharedCursor?:string;
+  workflowId?: string;
+  transport?: "acp" | "web";
+  nativeSource?:{sessionId:string;target:"analysis"|"development";messageKeys:string[]};
   parent?: { id: string; messageId: string };
   id: string;
   repoId: string;

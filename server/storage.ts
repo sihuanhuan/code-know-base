@@ -1,3 +1,5 @@
+import { retentionPreview } from "./retention.ts";
+import { z } from "zod";
 import type { Express } from "express";
 import { lstat, opendir, statfs } from "node:fs/promises";
 import { join } from "node:path";
@@ -78,6 +80,16 @@ export async function storageUsage(data: string) {
 export type StorageUsage = Awaited<ReturnType<typeof storageUsage>>;
 
 export function registerStorage(app: Express, data: string) {
+  app.get("/api/storage/retention", async (req, res) => {
+    const { keep, days } = z
+      .strictObject({
+        keep: z.coerce.number().int().min(1).max(1000).default(5),
+        days: z.coerce.number().int().min(1).max(36500).default(30),
+      })
+      .parse(req.query);
+    res.setHeader("Cache-Control", "no-store");
+    res.json(await retentionPreview(data, keep, days));
+  });
   let pending: Promise<StorageUsage> | undefined;
   app.get("/api/storage", async (_req, res) => {
     pending ??= storageUsage(data).finally(() => {

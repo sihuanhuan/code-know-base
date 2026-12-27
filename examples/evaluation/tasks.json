@@ -1,0 +1,13 @@
+[
+  {
+    "id": "definition",
+    "query": "quota_state_to_bytes 在哪里定义？",
+    "expected": [{ "path": "src/quota/demo_quota.c", "line": 25 }]
+  },
+  {
+    "id": "guard",
+    "query": "检查 demo_quota_set_cur_state 的参数边界，补充越界处理并运行对应测试。",
+    "expected": [{ "path": "src/quota/demo_quota.c" }],
+    "requiresChange": true
+  }
+]

@@ -1,0 +1,14 @@
+[Unit]
+Description=Codebase online SQLite backup and restore drill
+RequiresMountsFor=/srv/codebase/data /srv/codebase-backups
+
+[Service]
+Type=oneshot
+User=codebase
+WorkingDirectory=/opt/codebase
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+Nice=10
+TimeoutStartSec=2h
+ExecStart=/bin/sh -ec 'dest="/srv/codebase-backups/db-$$INVOCATION_ID"; /usr/bin/node --import tsx server/backup.ts online /srv/codebase/data "$$dest"; /usr/bin/node --import tsx server/backup.ts drill "$$dest" /srv/codebase-backups'

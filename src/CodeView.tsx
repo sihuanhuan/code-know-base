@@ -334,7 +334,9 @@ export default function CodeView(props: {
         overviewRulerLanes: 0,
         hideCursorInOverviewRuler: true,
         renderValidationDecorations: "off",
-        scrollbar: { verticalScrollbarSize: 7, horizontalScrollbarSize: 7 },
+        // Horizontal annotations are measured lazily. Keep the saved vertical
+        // extent stable while Monaco discovers whether the bottom bar is needed.
+        scrollbar: { verticalScrollbarSize: 7, horizontalScrollbarSize: 7, ignoreHorizontalScrollbarInContentHeight:true },
       }}
       loading={<div className="loading">正在加载本地代码编辑器…</div>}
     />

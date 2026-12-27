@@ -15,7 +15,7 @@ Repo 集成回归使用 `REPO_BIN=/path/to/git-repo/repo npm test` 和 `REPO_BIN
 - API 及请求校验：`server/index.ts`；数据契约：`server/types.ts`。
 - 数据事务/查询：`server/store.ts`、`server/knowledge.ts`。涉及持久化字段必须说明旧数据处理方式。
 - 仓库/构建/补丁：`server/repositories.ts`；文本索引：`server/indexer.ts`；语义查询：`server/clangd.ts`。
-- 模型协议只放 `server/dsh.ts`；业务提示词、Schema 和任务编排放 `server/ai.ts`，不要让 UI 解析原始 dsh 事件。
+- dsh 通道选择放 `server/dsh.ts`，ACP 和共享会话分别由 `server/acp.ts`、`server/shared-dsh.ts` 处理，Web 插件位于 `plugins/codebase/`；业务提示词、Schema 和任务编排放 `server/ai.ts`，不要让 UI 解析原始 dsh 事件。
 - 关注/影响/复核/收件箱：`server/workspace.ts` 与 `workspace-api.ts`；聊天材料清单：`server/trace.ts`，预览必须共用实际发送材料，不能编造费用。
 - 页面编排：`src/App.tsx`；代码、知识、聊天、聚合分别有独立组件。后续继续按功能拆分，避免扩大主组件与全局样式的职责。
 
@@ -40,7 +40,7 @@ npm run build
 
 1. 将一次行为改动、必要测试和文档放在同一可审阅提交。标题说明结果，如 `feat: add conversation knowledge merge`、`fix: preserve patch baseline`、`docs: document recovery procedure`。
 2. 执行 `git diff --check`，检查暂存差异和新增文件。提交 lockfile；排除 `.env`、`.env.*`（保留 `.env.example`）、数据目录、session、token、私有模型原始输出、构建产物及测试报告。
-3. 若改动持久化结构、指纹算法、Agent 参数或配置默认值，补充兼容/失效/回滚说明。当前迁移框架尚未实现，必须先验证备份副本，不允许启动时静默丢字段。
+3. 若改动持久化结构、指纹算法、Agent 参数或配置默认值，补充兼容/失效/回滚说明。SQLite 版本检查与迁移位于 `server/store.ts`，先验证备份副本，不允许启动时静默丢字段。
 4. 发布前完成对应回归；生产启动至少检查首页、知识搜索、历史源码链接和静态编辑器资源。真实 Linux/构建/硬件验证按实际完成等级记录。
 5. 记录发布 commit、应用/Node/dsh/clangd 版本和测试环境。升级运行服务按维护手册停机、备份、部署、复查；仅代码回滚不保证数据库兼容。
 

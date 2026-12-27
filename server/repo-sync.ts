@@ -133,6 +133,8 @@ export async function syncRepo(
       throw new Error("工作区路径已改变，请检查工程根目录");
   } else {
     await mkdir(root, { recursive: true });
+    if ((await realpath(root)) !== root)
+      throw new Error("同步目录不能指向其他路径");
     if (
       !(await stat(join(root, ".repo", "manifest.xml")).then(
         (s) => s.isFile(),

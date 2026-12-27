@@ -42,3 +42,41 @@
 .storage-panel .card-title button {
   margin-left: auto;
 }
+.storage-panel details {
+  margin-top: 10px;
+}
+.retention-preview form,
+.retention-preview label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+.retention-preview input {
+  width: 80px;
+  border: 1px solid #dbe3ef;
+  border-radius: 5px;
+  padding: 5px 6px;
+}
+.retention-rows {
+  max-height: 265px;
+  overflow: auto;
+  font-size: 12px;
+}
+.retention-rows > div {
+  display: grid;
+  gap: 4px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  border-top: 1px solid #e4eaf2;
+  padding: 8px 0;
+}
+.retention-rows span {
+  grid-column: 1/-1;
+  overflow-wrap: anywhere;
+  color: #506584;
+}
+.retention-rows strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

@@ -3,13 +3,16 @@ import { z } from "zod";
 import type { Workflow, WorkflowRow } from "../shared/workflows.ts";
 import { id, Store } from "./store.ts";
 import type { Ai } from "./ai.ts";
-import type { Job } from "./types.ts";
+import { safePath, inScope } from "./repositories.ts";
+import type { Job, Conversation } from "./types.ts";
 import { changedFiles } from "./compare.ts";
 
 export const inputSchema = z
   .object({
     name: z.string().trim().min(1).max(80),
     prompt: z.string().trim().min(1).max(8000),
+    retries: z.number().int().min(0).max(2).optional(),
+    changedPath: z.string().trim().max(1024).optional(),
     steps: z.array(z.string().trim().min(1).max(8000)).max(4).optional(),
     trigger: z.enum(["manual", "daily", "snapshot"]),
     time: z
@@ -55,6 +58,22 @@ export class Workflows {
     const repo = this.repo(repoId);
     const input = inputSchema.parse(raw);
     const old = key ? this.get(repoId, key) : undefined;
+    if (input.changedPath) {
+      if (input.trigger !== "snapshot")
+        throw new Error("路径条件仅用于新快照触发");
+      safePath(input.changedPath);
+    }
+    const previous =
+      old &&
+      inputSchema.parse(
+        Object.fromEntries(
+          Object.keys(inputSchema.shape).map((key) => [
+            key,
+            old[key as keyof Workflow],
+          ]),
+        ),
+      );
+    const history = old?.history ?? [];
     const enabled = input.trigger !== "manual" && input.enabled;
     const keep = old?.enabled && enabled && old.trigger === input.trigger;
     const flow: Workflow = {
@@ -62,6 +81,17 @@ export class Workflows {
       enabled,
       repoId,
       id: old?.id ?? id(),
+      revision: old ? (old.revision ?? 1) + 1 : 1,
+      history: previous
+        ? [
+            {
+              revision: old!.revision ?? 1,
+              at: date.toISOString(),
+              input: previous,
+            },
+            ...history,
+          ].slice(0, 10)
+        : [],
       lastRun: old?.lastRun,
       nextRunAt:
         enabled && input.trigger === "daily"
@@ -87,7 +117,9 @@ export class Workflows {
       snapshotId,
       text: flow.prompt,
       workflowName: flow.name,
+      workflowId: flow.id,
       workflowSteps: flow.steps,
+      workflowRetries: flow.retries,
       workflowChanges: {
         baseline,
         total: changes.length,
@@ -103,20 +135,71 @@ export class Workflows {
     );
     return following.length ? { ...trace, following } : trace;
   }
-  run(flow: Workflow, manual = true, date = new Date()) {
+  run(flow: Workflow, manual = true, date = new Date(), resume = false) {
     const input = this.request(flow);
-    const { job, conversation } = this.ai.startChat(input);
+    let continuation: string | undefined;
+    if (resume) {
+      const last = flow.lastRun;
+      const job = last && this.store.get<Job>("job", last.jobId);
+      const previous =
+        last &&
+        this.store.get<Conversation>("conversation", last.conversationId);
+      const progress = job?.result as {
+        workflowStep?: number;
+        messageId?: string;
+      } | null;
+      const index = progress?.workflowStep;
+      if (
+        !last ||
+        !previous ||
+        previous.repoId !== flow.repoId ||
+        previous.snapshotId !== input.snapshotId ||
+        last.revision !== flow.revision ||
+        !job ||
+        !["failed", "cancelled"].includes(job.status) ||
+        index === undefined ||
+        previous.messages.at(-1)?.id !== progress?.messageId
+      )
+        throw new Error("任务已变化或没有可恢复的失败步骤，请重新运行");
+      const steps = [flow.prompt, ...(flow.steps ?? [])];
+      input.text = steps[index];
+      input.workflowSteps = steps.slice(index + 1);
+      continuation = previous.id;
+      const result = this.ai.startChat({
+        ...input,
+        conversationId: continuation,
+        workflowOffset: index,
+      });
+      return this.record(flow, input.snapshotId, result, manual, date);
+    }
+    return this.record(
+      flow,
+      input.snapshotId,
+      this.ai.startChat(input),
+      manual,
+      date,
+    );
+  }
+  private record(
+    flow: Workflow,
+    snapshotId: string,
+    { job, conversation }: ReturnType<Ai["startChat"]>,
+    manual: boolean,
+    date: Date,
+  ) {
     const next: Workflow = {
       ...flow,
+      lastSkip: undefined,
       lastRun: {
+        revision: flow.revision,
         jobId: job.id,
         conversationId: conversation.id,
-        snapshotId: input.snapshotId,
+        snapshotId,
         at: date.toISOString(),
         manual,
       },
     };
-    if (flow.trigger === "snapshot") next.seenSnapshot = input.snapshotId;
+    if (flow.trigger === "snapshot") next.seenSnapshot = snapshotId;
     if (!manual && flow.trigger === "daily")
       next.nextRunAt = nextWorkflowTime(flow.time, date);
     // startChat reserves the agent synchronously. Record this slot before its
@@ -143,6 +226,30 @@ export class Workflows {
           : flow.trigger === "snapshot" && flow.seenSnapshot !== latest;
       if (!due) continue;
       try {
+        if (
+          flow.trigger === "snapshot" &&
+          flow.changedPath &&
+          flow.seenSnapshot
+        ) {
+          const prior = this.store.snapshot(flow.seenSnapshot);
+          if (
+            prior?.repoId === flow.repoId &&
+            !changedFiles(this.store, prior.id, latest).some((f) =>
+              inScope(f.path, [flow.changedPath!]),
+            )
+          ) {
+            this.store.put("workflow", {
+              ...flow,
+              seenSnapshot: latest,
+              lastSkip: {
+                snapshotId: latest,
+                at: date.toISOString(),
+                reason: "关注路径没有变化",
+              },
+            });
+            continue;
+          }
+        }
         this.run(flow, false, date);
       } catch (error) {
         // A pre-flight failure has no job of its own. Suspend it rather than loop.
@@ -189,6 +296,18 @@ export function workflowRoutes(app: Express, store: Store, ai: Ai) {
   });
   app.post(`${path}/preview`, (req, res) =>
     res.json(flows.preview(flows.get(req.params.repoId, req.params.id))),
+  );
+  app.post(`${path}/continue`, (req, res) =>
+    res
+      .status(202)
+      .json(
+        flows.run(
+          flows.get(req.params.repoId, req.params.id),
+          true,
+          new Date(),
+          true,
+        ),
+      ),
   );
   app.post(`${path}/run`, (req, res) =>
     res

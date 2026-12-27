@@ -834,3 +834,48 @@ footer {
 .line code {
   font-family: ui-monospace, Menlo, monospace;
 }
+.guide-mode,
+.guide-stages {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  background: #edf2f8;
+  border-radius: 8px;
+}
+.guide-mode {
+  margin-bottom: 20px;
+}
+.guide-mode button,
+.guide-stages button {
+  flex: 1;
+  padding: 7px 3px;
+  white-space: nowrap;
+  font-size: clamp(12px, 0.75vw, 15px);
+}
+.guide-mode [aria-pressed="true"],
+.guide-stages [aria-current="step"] {
+  color: var(--blue);
+  background: white;
+  box-shadow: 0 1px 4px #26466918;
+  font-weight: 600;
+}
+.guide-turn {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 14px 18px;
+}
+.guide-turn small {
+  display: block;
+  color: var(--blue);
+  margin-bottom: 4px;
+}
+.guide-turn[data-picked="true"] {
+  background: var(--tint);
+  border-color: #8badee;
+}
+.guide-turn input {
+  accent-color: var(--blue);
+}

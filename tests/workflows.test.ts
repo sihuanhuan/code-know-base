@@ -158,3 +158,47 @@ test("workflow steps bind to a single session and a failed step stops subsequent
   assert.equal((await finished(row.id)).status, "completed");
   assert.deepEqual(sessions, [null, null, "single", "single"]);
 });
+
+test("opt-in retry and resume continue at the failed step, revision changes invalidate the checkpoint", async (t) => {
+  const { repo, workflows, ai, finished } = await setup(t);
+  const input = { ...config, steps: ["second step", "third step"], retries: 1 };
+  const flow = workflows.save(repo.id, input);
+  const calls: string[] = [];
+  ai.dsh.run = async ({ prompt }) => {
+    calls.push(prompt);
+    if (calls.length === 1) throw new Error("连接中断");
+    if (calls.length === 3) throw new Error("validation failed");
+    return { sessionId: "mock", text: "ok" };
+  };
+  workflows.run(flow);
+  assert.equal((await finished(flow.id)).status, "failed");
+  assert.equal(calls.length, 3);
+  workflows.run(workflows.get(repo.id, flow.id), true, new Date(), true);
+  assert.equal((await finished(flow.id)).status, "completed");
+  assert.ok(calls[3].includes("second step"));
+  assert.ok(calls[4].includes("third step"));
+  const changed = workflows.save(repo.id, { ...input, prompt: "new" }, flow.id);
+  assert.equal(changed.history?.[0].input.prompt, flow.prompt);
+  assert.throws(
+    () => workflows.run(changed, true, new Date(), true),
+    /失败步骤/,
+  );
+});
+test("unchanged paths skip a snapshot without starting an agent", async (t) => {
+  const { store, repo, workflows, calls } = await setup(t);
+  const flow = workflows.save(repo.id, {
+    ...config,
+    trigger: "snapshot",
+    changedPath: "unrelated",
+  });
+  store.publish(
+    repo,
+    { ...store.snapshot(repo.currentSnapshot!)!, id: "next" },
+    [],
+    [],
+    [],
+  );
+  workflows.tick();
+  assert.equal(calls.length, 0);
+  assert.equal(workflows.get(repo.id, flow.id).lastSkip?.snapshotId, "next");
+});

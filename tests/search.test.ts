@@ -102,6 +102,7 @@ test("Chinese questions rank concepts and associated code in lookup and prompt",
     assert.ok(results.symbols.every((r) => r.path.startsWith("core/")));
     assert.ok(!results.knowledge.some((r) => r.articleId === "flags"));
     const { trace } = ai.prepareChat({
+      background: true,
       text: query,
       repoId: snap.repoId,
       snapshotId: snap.id,

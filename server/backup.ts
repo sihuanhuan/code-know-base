@@ -30,7 +30,7 @@ const database = "knowledge.sqlite";
 const sidecars = ["-wal", "-shm", "-journal"].map((s) => database + s);
 const manifest = "manifest.jsonl";
 const header = z.strictObject({
-  format: z.literal("codebase-full-v1"),
+  format: z.enum(["codebase-full-v1", "codebase-database-v1"]),
   source: z.string().min(1),
   createdAt: z.iso.datetime(),
 });
@@ -264,12 +264,94 @@ export async function createBackup(data: string, output: string) {
   });
 }
 
+// Online copies are deliberately a different format from service-restorable backups.
+export async function onlineBackup(data: string, output: string) {
+  const source = await directory(data);
+  return publish(source, output, async (stage) => {
+    const dest = join(stage, "data");
+    await mkdir(dest, { mode: 0o700 });
+    const db = new DatabaseSync(await databasePath(source, true), {
+      readOnly: true,
+    });
+    const file = join(dest, database);
+    try {
+      await backup(db, file);
+    } finally {
+      db.close();
+    }
+    const copy = new DatabaseSync(file);
+    try {
+      copy.exec("PRAGMA journal_mode=DELETE");
+    } finally {
+      copy.close();
+    }
+    await chmod(file, 0o600);
+    const metadata: Metadata = {
+      format: "codebase-database-v1",
+      createdAt: new Date().toISOString(),
+      source,
+    };
+    const record: Entry = {
+      path: database,
+      mode: 0o600,
+      kind: "file",
+      sha256: await digest(file),
+    };
+    const out = await open(join(stage, manifest), "wx", 0o600);
+    try {
+      await out.writeFile(
+        JSON.stringify(metadata) + "\n" + JSON.stringify(record) + "\n",
+      );
+    } finally {
+      await out.close();
+    }
+    return inspect(stage);
+  });
+}
+
+export async function drillBackup(path: string, parent: string) {
+  const root = await directory(path);
+  const target = await directory(parent);
+  if (within(root, target)) throw new Error("演练目录不得位于备份内");
+  const stage = await mkdtemp(join(target, ".codebase-drill-"));
+  try {
+    const metadata = await inspect(root, stage);
+    const db = new DatabaseSync(await databasePath(stage), { readOnly: true });
+    try {
+      const counts = db
+        .prepare(
+          "SELECT kind,COUNT(*) AS total FROM records WHERE kind IN ('repo','knowledge','snapshot','test-case') GROUP BY kind",
+        )
+        .all();
+      const missing = db
+        .prepare(
+          "SELECT COUNT(*) AS total FROM records r WHERE r.kind='repo' AND json_extract(r.data,'$.currentSnapshot') IS NOT NULL AND NOT EXISTS(SELECT 1 FROM records s WHERE s.kind='snapshot' AND s.id=json_extract(r.data,'$.currentSnapshot') AND json_extract(s.data,'$.repoId')=r.id)",
+        )
+        .get();
+      if (missing?.total !== 0)
+        throw new Error("演练失败：当前快照不存在或工程归属不符");
+      return { ...metadata, counts };
+    } finally {
+      db.close();
+    }
+  } finally {
+    await rm(stage, { recursive: true, force: true });
+  }
+}
+
 export async function verifyBackup(path: string) {
   return inspect(await directory(path));
 }
 export async function restoreBackup(path: string, output: string) {
   const root = await directory(path);
-  return publish(root, output, (stage) => inspect(root, stage));
+  return publish(root, output, async (stage) => {
+    const metadata = await inspect(root, stage);
+    if (metadata.format !== "codebase-full-v1")
+      throw new Error(
+        "此备份仅含数据库，请使用 drill 演练并配合对应的文件备份恢复",
+      );
+    return metadata;
+  });
 }
 
 async function cli([cmd, source, dest, ...rest]: string[]) {
@@ -277,17 +359,21 @@ async function cli([cmd, source, dest, ...rest]: string[]) {
     !source ||
     rest.length ||
     (cmd === "verify" ? !!dest : !dest) ||
-    !["create", "verify", "restore"].includes(cmd)
+    !["create", "verify", "restore", "online", "drill"].includes(cmd)
   )
     throw new Error(
-      "用法 npx tsx server/backup.ts create <数据目录> <新备份目录> | verify <备份目录> | restore <备份目录> <新数据目录>",
+      "用法 npx tsx server/backup.ts create|online <数据目录> <新备份目录> | drill <备份目录> <演练父目录> | verify <备份目录> | restore <备份目录> <新数据目录>",
     );
   const metadata =
-    cmd === "create"
-      ? await createBackup(source, dest)
-      : cmd === "verify"
-        ? await verifyBackup(source)
-        : await restoreBackup(source, dest);
+    cmd === "online"
+      ? await onlineBackup(source, dest)
+      : cmd === "drill"
+        ? await drillBackup(source, dest)
+        : cmd === "create"
+          ? await createBackup(source, dest)
+          : cmd === "verify"
+            ? await verifyBackup(source)
+            : await restoreBackup(source, dest);
   console.log(
     JSON.stringify({ command: cmd, verified: true, ...metadata }, null, 2),
   );

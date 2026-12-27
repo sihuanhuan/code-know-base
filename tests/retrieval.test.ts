@@ -61,6 +61,7 @@ function setup(t: TestContext) {
 test("question uses deep function, callers and direct dependencies with honest line ranges", (t) => {
   const { ai, store, snap } = setup(t);
   const { prompt, trace } = ai.prepareChat({
+    background: true,
     ...input,
     text: "setThermalState 的调用者有哪些？",
   });
@@ -140,6 +141,7 @@ test("selected line, TODO and article references keep the anchor in an oversized
     { todoId: "issue" },
   ]) {
     const { trace, prompt } = ai.prepareChat({
+      background: true,
       ...input,
       text: "这里怎么改？",
       ...opts,

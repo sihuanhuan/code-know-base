@@ -1,0 +1,135 @@
+.engineering-records {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.er-tools,
+.er-actions,
+.er-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.er-tools small {
+  margin-right: auto;
+}
+.er-tools button[aria-pressed="true"] {
+  color: var(--blue);
+  background: #e8f0ff;
+}
+.engineering-records small {
+  font-size: 12px;
+  color: #647795;
+}
+.er-search,
+.engineering-records select,
+.er-pane input,
+.er-pane textarea {
+  padding: 8px 10px;
+  background: white;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  color: inherit;
+  min-width: 0;
+}
+.er-search {
+  min-width: 280px;
+  width: 28%;
+  color: #7182a2;
+}
+.er-search input {
+  border: none;
+  flex: 1;
+  box-shadow: none;
+  min-width: 0;
+  color: #29374e;
+}
+.er-panes {
+  display: grid;
+  grid-template-columns: minmax(480px, 1.35fr) minmax(320px, 1fr);
+  gap: 12px;
+  flex: 1;
+  min-height: 0;
+}
+.er-feed,
+.er-pane {
+  min-height: 0;
+  background: white;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.er-feed button {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 125px 68px minmax(0, 1fr) minmax(90px, auto);
+  text-align: left;
+  gap: 8px;
+  align-items: center;
+  border-bottom: 1px solid #f0f3f8;
+  padding: 12px 14px;
+}
+.er-feed button b {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-weight: 500;
+}
+.er-feed button small:last-child {
+  text-align: right;
+}
+.er-feed button span {
+  font-size: 12px;
+  color: #4666a2;
+}
+.er-feed button:hover {
+  background: #f6f8fe;
+}
+.er-feed button[aria-pressed="true"] {
+  background: #eff5ff;
+  box-shadow: inset 3px 0 var(--blue);
+}
+.er-pane,
+.er-feed > p {
+  padding: 20px;
+}
+.er-pane h3 {
+  margin: 8px 0 16px;
+  font-size: 16px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.er-pane p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+  color: #465775;
+}
+.er-pane .er-source {
+  display: block;
+  text-align: left;
+  color: var(--blue);
+  font-family: monospace;
+  padding: 6px 0;
+  overflow-wrap: anywhere;
+}
+.er-pane label {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 14px;
+  color: #586988;
+  font-size: 12px;
+}
+.er-actions {
+  margin-bottom: 14px;
+}
+.engineering-records .er-warn,
+.engineering-records [role="alert"] {
+  color: #ac4b19;
+}

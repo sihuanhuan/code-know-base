@@ -53,7 +53,8 @@ async function fixture(t: TestContext) {
     prompt = "",
     session = "";
   ai.dsh.run = async (input) => {
-    prompt = input.prompt;
+    assert.equal(input.prompt, "整理");
+    prompt = input.instructions!;
     session = input.sessionId ?? "";
     return {
       sessionId: "fixture",

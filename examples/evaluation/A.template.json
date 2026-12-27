@@ -1,0 +1,39 @@
+{
+  "strategy": "A",
+  "repoId": "",
+  "snapshotId": "",
+  "commit": "",
+  "taskSetHash": "6b9272e453092dce5624cd124d0e098c2e0114ebf824f764847c6097cba77007",
+  "agent": "",
+  "model": "",
+  "results": [
+    {
+      "id": "definition",
+      "runId": "",
+      "elapsedMs": null,
+      "inputTokens": null,
+      "outputTokens": null,
+      "toolCalls": null,
+      "sourceBytes": null,
+      "reviewRef": null,
+      "answerCorrect": null,
+      "staleMisuse": null,
+      "citations": null
+    },
+    {
+      "id": "guard",
+      "runId": "",
+      "elapsedMs": null,
+      "inputTokens": null,
+      "outputTokens": null,
+      "toolCalls": null,
+      "sourceBytes": null,
+      "reviewRef": null,
+      "answerCorrect": null,
+      "staleMisuse": null,
+      "citations": null,
+      "changeVerified": null,
+      "verificationRef": null
+    }
+  ]
+}

@@ -38,4 +38,36 @@ npx tsx server/backup.ts restore /backup/workbench-v1 /srv/workbench-data
 2. 核对 Repo 子仓版本、构建目录、编译命令与原路径是否一致。换路径恢复时，Git 工作树、编译数据库、仓库配置和 dsh 会话可能仍指向原绝对路径。脚本不会重写这些引用。未完成修复和验证前，请勿在异地副本中执行同步、编译或 AI 任务。
 3. 确认自动同步和工作流是否会在启动时触发。启动服务后检查历史文章、源码引用、会话、TODO、补丁和测试附件。清单校验无法证明外部依赖可用，建议在隔离路径或独立机器演练同路径恢复。
 
-本工具提供一次性全量备份和恢复。自动轮换、增量备份、无人值守恢复和删除历史快照暂未实现。
+## 历史保留与清理预览
+
+在「项目与设置 → 存储与备份 → 历史快照保留与清理预览」设置每个项目的最近版本数和天数，默认保留最近 5 个以及近 30 天内的所有版本。策略仅存于本浏览器。当前基线、历史前驱、引用过的快照、Git 工作树、运行中任务所属工程、目录异常或时间不明的快照均受保护。常规线性历史因存在前驱引用，可能没有任何候选，这是正常结果。预览统计候选的索引文本逻辑字节数，不代表实际可释放空间。
+
+此界面只读取数据，既没有删除接口也不会在后台清理。快照仍可能被外部工具、浏览器书签和非标准链接引用。不要手动删除 Git 工作树、前驱记录或证据文件，预览结果不能当作删除授权。
+
+## 在线数据库备份与恢复演练
+
+在线备份使用 SQLite 备份接口读取已提交内容，包括 WAL 中的记录。应用可以保持运行。备份产物仅含数据库和校验清单，不含工作树、编译配置文件、测试附件或其他独立文件。另行保留匹配的完整离线备份。在线副本格式为 `codebase-database-v1`，常规 restore 会拒绝将它发布为完整数据目录。
+
+```sh
+npm run backup -- online /srv/codebase/data /srv/codebase-backups/db-001
+npm run backup -- verify /srv/codebase-backups/db-001
+npm run backup -- drill /srv/codebase-backups/db-001 /srv/codebase-backups
+```
+
+演练可用于在线数据库副本或离线全量备份。第二个路径为已经存在、具有足够空间的独立演练父目录。工具将清单所列内容恢复到新建的私有临时目录，核对摘要、SQLite 完整性、项目与当前快照归属，并报告项目、快照、知识和测试记录的数量。演练不启动服务，不执行被恢复的工程代码，也不会重写工作树指针。无论成功或失败都清理本次演练的临时目录。强制断电可能遗留临时目录，需要运维核实。
+
+## Linux 后台定时示例
+
+[systemd 服务](../config/systemd/codebase-database-backup.service)和[定时器](../config/systemd/codebase-database-backup.timer)默认按主机时间每日 04:15 触发，并在 10 分钟内随机错峰。每次使用独立的 systemd 运行 ID 创建备份，完成后立即演练。运行前确认应用账户、Node.js 24 路径、已安装依赖的工作目录、数据目录和独立备份卷。备份父目录须已存在且仅授权账户可读写。建议预留至少两份数据库的空间用于备份及演练，定期人工检查容量并按实际策略轮换。
+
+以下步骤供管理员按本机环境修改示例后执行。先手动运行一次并检查结果，再启用定时器。
+
+```sh
+sudo install -m 0644 config/systemd/codebase-database-backup.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl start codebase-database-backup.service
+sudo journalctl -u codebase-database-backup.service -n 30
+sudo systemctl enable --now codebase-database-backup.timer
+```
+
+不会自动清除历史备份或用备份覆盖线上数据。在线备份和演练不替代定期停服全量备份，也不验证外部依赖是否可用。

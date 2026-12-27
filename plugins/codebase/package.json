@@ -1,0 +1,38 @@
+{
+  "name": "@local/codebase",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Connect Codebase workspaces and read-only engineering tools to dsh Web.",
+  "exports": {
+    ".": "./index.mjs",
+    "./agent": "./agent.mjs",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./agent/icon": "./icon.svg",
+    "./agent/locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "*.mjs",
+    "client.js",
+    "icon.svg",
+    "locale/*.json",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-plugin-manager",
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-api-remotes"
+      ]
+    }
+  }
+}

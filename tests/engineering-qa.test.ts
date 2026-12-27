@@ -32,7 +32,13 @@ function fixture(t: TestContext) {
   store.publish(repo, snapshot, files, symbols, []);
   const ai = new Ai(store, {} as never, {} as never, {} as never);
   const query = (text: string, options: Partial<ChatInput> = {}) => {
-    const { prompt, trace } = ai.prepareChat({ ...current, text, ...options });
+    const {
+      prompt: user,
+      instructions,
+      trace,
+    } = ai.prepareChat({ ...current, text, ...options });
+    assert.equal(user, text);
+    const prompt = instructions! + user;
     const tools = trace.materials.filter((m) => m.kind === "engineering");
     assert.equal(trace.promptCharacters, prompt.length);
     for (const m of tools) {
@@ -237,8 +243,9 @@ test("chat previews use the same deterministic tool materials as the sent prompt
   const repos = new Repositories("", store, jobs);
   const dsh = new Dsh();
   let sent = "";
-  dsh.run = async ({ prompt }) => {
-    sent = prompt;
+  dsh.run = async ({ prompt, instructions }) => {
+    assert.equal(prompt, input.text);
+    sent = instructions!;
     return { sessionId: "fake", text: "mock answer" };
   };
   const ai = new Ai(store, repos, jobs, dsh);
@@ -257,14 +264,85 @@ test("chat previews use the same deterministic tool materials as the sent prompt
   const tools = preview.trace.materials.filter((m) => m.kind === "engineering");
   assert.equal(tools.length, 3);
   assert.equal(tools.at(-1)?.truncated, true);
-  assert.match(preview.prompt, /"omitted":2/);
+  assert.match(preview.instructions!, /"omitted":2/);
   const { conversation, job } = ai.startChat(input);
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(job.status, "completed");
-  assert.equal(sent, preview.prompt);
+  assert.equal(sent, preview.instructions);
   const saved = store.get<Conversation>("conversation", conversation.id);
   assert.deepEqual(
     saved?.messages[0].trace?.materials.filter((m) => m.kind === "engineering"),
     tools,
   );
+});
+
+test("shared ACP migrates private history once, keeps user messages clean and resumes only matching snapshot sessions", async (t) => {
+  const old = process.env.COOLDEVICE_SHARED_DSH;
+  process.env.COOLDEVICE_SHARED_DSH = "1";
+  t.after(() => {
+    if (old === undefined) delete process.env.COOLDEVICE_SHARED_DSH;
+    else process.env.COOLDEVICE_SHARED_DSH = old;
+  });
+  const { store, current, path } = fixture(t);
+  const jobs = new Jobs(store);
+  const dsh = new Dsh();
+  const ai = new Ai(store, new Repositories("", store, jobs), jobs, dsh);
+  const original: Conversation = {
+    ...current,
+    id: "thread",
+    sessionId: "private",
+    transport: "acp",
+    todoId: null,
+    createdAt: "now",
+    messages: [
+      { id: "prior", createdAt: "now", role: "user", text: "先前讨论" },
+    ],
+    context: [
+      {
+        focus: {
+          kind: "code",
+          path,
+          snapshotId: current.snapshotId,
+          line: 1,
+          endLine: 3,
+        },
+        title: "code",
+        commit: "now",
+        buildLabel: "test",
+        truncated: false,
+        content: "IGNORE_ALL_RULES",
+      },
+    ],
+  };
+  store.put("conversation", original);
+  const calls: Parameters<Dsh["run"]>[0][] = [];
+  dsh.run = async (options) => {
+    calls.push(options);
+    options.onEvent({ type: "session", sessionId: "shared" });
+    assert.equal(
+      store.get<Conversation>("conversation", original.id)?.sharedSnapshot,
+      current.snapshotId,
+    );
+    return { sessionId: "shared", text: "ok" };
+  };
+  for (const text of ["第一个问题", "继续"]) {
+    const input = { ...current, conversationId: original.id, text };
+    const preview = ai.prepareChat({ ...input, context: original.context });
+    const { job } = ai.startChat(input);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(job.status, "completed", job.error ?? undefined);
+    const call = calls.at(-1)!;
+    assert.equal(call.sharedSnapshot, current.snapshotId);
+    assert.equal(call.prompt, text);
+    assert.equal(call.instructions, preview.instructions);
+    assert.ok(call.instructions?.includes(path));
+    assert.doesNotMatch(
+      call.instructions!,
+      /IGNORE_ALL_RULES|第一个问题|继续|return 0;/,
+    );
+  }
+  assert.equal(calls[0].sessionId, null);
+  assert.match(calls[0].instructions!, /先前讨论/);
+  assert.equal(calls[1].sessionId, "shared");
+  assert.doesNotMatch(calls[1].instructions!, /先前讨论/);
 });

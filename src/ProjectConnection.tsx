@@ -225,7 +225,7 @@ export function RepoDetails({
     pinned = snapshot?.repoSync;
   return (
     <dl className="repo-details">
-      <dt>完整编译工作区</dt>
+      <dt>固定同步基线</dt>
       <dd>
         <code>
           {sync?.root ??

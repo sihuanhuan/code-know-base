@@ -1,3 +1,16 @@
+import { useSharedConversation } from "./SharedDsh";
+import { Fragment, useLayoutEffect } from "react";
+import {
+  Plug,
+  Workflow as FlowIcon,
+  History as RecordsIcon,
+} from "lucide-react";
+import PluginSettings from "./PluginSettings";
+import AgentAccess from "./AgentAccess";
+import NativeDsh from "./NativeDsh";
+import EngineeringRecords from "./EngineeringRecords";
+import AgentProposals from "./AgentProposals";
+import ModuleKnowledge from "./ModuleKnowledge";
 import { Compass as GuideIcon } from "lucide-react";
 import type {
   ObjectRef,
@@ -135,6 +148,12 @@ const CodeView = lazy(() => import("./CodeView"));
 const TestWorkspace = lazy(() => import("./TestWorkspace"));
 const DevelopmentView = lazy(() => import("./DevelopmentView"));
 type Page =
+  | "plugins"
+  | "agents"
+  | "records"
+  | "automation"
+  | "proposals"
+  | "native"
   | "code"
   | "overview"
   | "chat"
@@ -146,6 +165,12 @@ type Page =
   | "activity"
   | "settings";
 const pageRoutes: Record<Page, string> = {
+  plugins: "/plugins",
+  agents: "/agents",
+  proposals: "/proposals",
+  native: "/sessions",
+  records: "/records",
+  automation: "/automation",
   code: "/code",
   overview: "/knowledge",
   chat: "/chat",
@@ -158,10 +183,12 @@ const pageRoutes: Record<Page, string> = {
   settings: "/settings",
 };
 type RepoData = {
+  paths?: { baseline: string; snapshots: string };
   repo: Repo;
   snapshots: Omit<Snapshot, "files">[];
   todos: Todo[];
   conversations: Conversation[];
+  conversationLinks: import("../shared/conversation-work").ThreadLink[];
   jobs: Job[];
 };
 type SnapshotData = {
@@ -346,8 +373,7 @@ function mergeJobs(current: Job[], updates: Job[]) {
 export default function App() {
   const [jumpRequest, setJumpRequest] = useState(() => {
     const entry = performance.getEntriesByType("navigation")[0] as
-      | PerformanceNavigationTiming
-      | undefined;
+      PerformanceNavigationTiming | undefined;
     return location.pathname === "/code" &&
       entry?.type === "navigate" &&
       new URLSearchParams(location.search).has("line")
@@ -360,7 +386,7 @@ export default function App() {
       location.pathname === "/" &&
       !location.search &&
       typeof last === "string" &&
-      /^\/(code|knowledge|chat|search|todos|development|testing|inbox|activity|settings)(\?|$)/.test(
+      /^\/(code|knowledge|chat|search|agents|proposals|records|automation|sessions|todos|development|testing|inbox|activity|settings)(\?|$)/.test(
         last,
       )
     )
@@ -403,6 +429,9 @@ export default function App() {
   const [knowledgeArticleId, setKnowledgeArticleId] = useState(
     () => new URLSearchParams(location.search).get("article") ?? "",
   );
+  const [nativeId, setNativeId] = useState(
+    () => initialUrl.searchParams.get("native") ?? "",
+  );
   const [chatInitialId, setChatInitialId] = useState(
     () => new URLSearchParams(location.search).get("conversation") ?? "",
   );
@@ -443,6 +472,7 @@ export default function App() {
       null,
     ),
     [requestedUpdate, setRequestedUpdate] = useState("");
+  const [requestedFlow, setRequestedFlow] = useState("");
   const [requestedJob, setRequestedJob] = useState("");
   const [inboxArchive, setInboxArchive] = useState<Conversation | null>(null);
   const workspaceChanged = () => setWorkspaceVersion((version) => version + 1);
@@ -512,6 +542,8 @@ export default function App() {
   currentRef.current = { repoId, snapshotId, conversationId };
   useEffect(() => {
     if (page !== "testing") setTestStarter(undefined);
+    if (page !== "automation") setRequestedFlow("");
+    if (page !== "chat") setNativeId("");
   }, [page]);
   const restoreSelection = useCallback(
     (params: URLSearchParams, data: RepoData) => {
@@ -541,6 +573,7 @@ export default function App() {
       setJumpEndLine(Number(params.get("endLine")) || 0);
       setKnowledgeArticleId(params.get("article") || "");
       setChatInitialId(params.get("conversation") || "");
+      setNativeId(params.get("native") || "");
       setDevId(params.get("task") ?? "");
       const issue = data.todos.find((t) => t.id === params.get("todo"));
       if (issue) setPinnedSnapshot(issue.snapshotId);
@@ -575,7 +608,7 @@ export default function App() {
     window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);
   }, [repoId, repoData, boot, restoreSelection]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (
       (snapshotId
         ? !snapshot || snapshot.id !== snapshotId
@@ -624,7 +657,8 @@ export default function App() {
     }
     if (page === "overview" && knowledgeArticleId)
       params.set("article", knowledgeArticleId);
-    if (page === "chat" && chatInitialId)
+    if (page === "chat" && nativeId) params.set("native", nativeId);
+    else if (page === "chat" && chatInitialId)
       params.set("conversation", chatInitialId);
     if (page === "development" && devId) params.set("task", devId);
     if (page === "todos" && selectedTodoId) params.set("todo", selectedTodoId);
@@ -646,6 +680,7 @@ export default function App() {
     jumpEndLine,
     knowledgeArticleId,
     chatInitialId,
+    nativeId,
     devId,
     selectedTodoId,
   ]);
@@ -873,13 +908,26 @@ export default function App() {
       })
       .catch(notify);
   }, [conversationId]);
+  useSharedConversation(
+    conversation,
+    page === "todos" && !busy && conversation?.id === conversationId,
+    setConversation,
+  );
   useEffect(() => {
     if (!repoData) return;
-    const c = repoData.conversations.find(
+    const current = repoData.conversations.find(
       (c) =>
-        c.snapshotId === (page === "todos" ? todo?.snapshotId : snapshotId) &&
-        c.todoId === (page === "todos" ? selectedTodoId || null : null),
+        c.id === chatInitialId &&
+        c.todoId === selectedTodoId &&
+        c.snapshotId === todo?.snapshotId,
     );
+    const c =
+      (page === "todos" && current) ||
+      repoData.conversations.find(
+        (c) =>
+          c.snapshotId === (page === "todos" ? todo?.snapshotId : snapshotId) &&
+          c.todoId === (page === "todos" ? selectedTodoId || null : null),
+      );
     setConversationId(c?.id ?? "");
   }, [snapshotId, page, selectedTodoId, repoData?.conversations.length]);
   useEffect(() => {
@@ -1053,7 +1101,8 @@ export default function App() {
       setPage("todos");
     }
     if (t.kind === "workflow") {
-      setPage("settings");
+      setRequestedFlow(t.id);
+      setPage("automation");
     }
     if (t.kind === "job") {
       setPage("activity");
@@ -1088,6 +1137,7 @@ export default function App() {
       setTestStarter({ links: {}, title: hit.title ?? "", caseId: hit.caseId });
       setPage("testing");
     } else if (hit.kind === "chats" && hit.conversationId && hit.messageId) {
+      setNativeId("");
       setChatInitialId(hit.conversationId);
       setMessageTarget({
         conversationId: hit.conversationId,
@@ -1334,7 +1384,7 @@ export default function App() {
         <div className="auth-card">
           <Boxes size={32} />
           <h2>访问 Codebase</h2>
-          <p>输入 服务主机上配置的访问令牌。</p>
+          <p>输入服务主机上配置的访问令牌。</p>
           <input
             type="password"
             value={token}
@@ -1357,6 +1407,24 @@ export default function App() {
         </div>
       </div>
     );
+  const workflowPanel = repo && (
+    <WorkflowPanel
+      key={workVersion}
+      requestedFlow={requestedFlow}
+      onDiscuss={(id) => void openDiscussion({ kind: "workflow", id })}
+      repoId={repo.id}
+      snapshotId={repo.currentSnapshot ?? ""}
+      busy={busy || syncing}
+      jobs={jobs}
+      notify={notify}
+      onOpen={(id, version) => {
+        setChatInitialId(id);
+        setPinnedSnapshot(version);
+        setPage("chat");
+      }}
+      onJob={registerJob}
+    />
+  );
   return (
     <div
       className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""} ${layout.focused ? "focused-reading" : ""}`}
@@ -1400,14 +1468,20 @@ export default function App() {
           <h1 className="topbar-title">
             {
               {
+                plugins: "Codebase 插件",
+                agents: "Agent 与 MCP",
+                proposals: "提案审核",
+                native: "dsh 会话",
+                records: "工程记录",
+                automation: "自动化",
                 code: "代码工作台",
                 overview: "知识库",
-                chat: "知识问答",
+                chat: "会话",
                 todos: "TODO 工作台",
                 testing: "测试验证",
                 development: "研发工作台",
-                search: "搜索知识库",
-                inbox: "结果收件箱",
+                search: "高级搜索",
+                inbox: "今日与收件箱",
                 activity: "任务记录",
                 settings: "项目与设置",
               }[page]
@@ -1422,7 +1496,7 @@ export default function App() {
         >
           <Search size={15} />
           <span>搜索知识与代码</span>
-          <kbd>⌘ K</kbd>
+          <kbd>{/Mac/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}</kbd>
         </button>
         <button
           className={`topbar-chat ${chatOpen || page === "chat" ? "active" : ""}`}
@@ -1463,6 +1537,7 @@ export default function App() {
                   setLinkedPatch(undefined);
                   setObjectTarget(null);
                   setKnowledgeArticleId("");
+                  setNativeId("");
                   setChatInitialId("");
                 }}
               >
@@ -1495,6 +1570,14 @@ export default function App() {
                     : "同步主线"}
               </Button>
             </>
+          )}
+          {page === "overview" && repo && snapshot && (
+            <ModuleKnowledge
+              key={snapshot.id}
+              repoId={repo.id}
+              snapshotId={snapshot.id}
+              onArticle={openArticle}
+            />
           )}
           {page === "todos" ? (
             <Button
@@ -1544,56 +1627,78 @@ export default function App() {
         </div>
       </header>
       <aside className="sidebar">
-        <div className="project-label">
-          <span className="project-icon">
-            <Code2 size={17} />
-          </span>
-          <div>
-            <strong>工程知识库</strong>
-            <span>代码 · 分析 · 演进</span>
-          </div>
-        </div>
-        <div className="nav-heading">工作台</div>
-        <nav>
+        <nav aria-label="工程导航">
           {(
             [
+              ["inbox", Inbox, "今日 · 收件箱"],
               ["code", Code2, "代码浏览"],
               ["overview", BookOpen, "知识库"],
-              ["chat", MessageSquare, "知识问答"],
+              ["chat", MessageSquare, "会话"],
+              ["search", Search, "高级搜索"],
               ["development", GitPullRequest, "研发工作台"],
               ["todos", ListTodo, "TODO"],
               ["testing", FlaskConical, "测试验证"],
-              ["search", Search, "搜索"],
-              ["inbox", Inbox, "收件箱"],
+              ["records", RecordsIcon, "工程记录"],
+              ["agents", Plug, "Agent 与 MCP"],
+              ["automation", FlowIcon, "自动化"],
               ["activity", Activity, "任务记录"],
             ] as const
           ).map(([key, Icon, title]) => (
-            <button
-              key={key}
-              title={title}
-              aria-label={key === "search" ? "搜索知识与代码" : title}
-              onClick={() => setPage(key)}
-              className={page === key ? "selected" : ""}
-              aria-current={page === key ? "page" : undefined}
-            >
-              <Icon size={17} />
-              <span>{title}</span>
-              {key === "todos" && (
-                <b>
-                  {repoData?.todos.filter(
-                    (t) => t.snapshotId === snapshotId && isActiveTodo(t),
-                  ).length ?? 0}
-                </b>
+            <Fragment key={key}>
+              {key === "inbox" && <div className="nav-heading">阅读与检索</div>}
+              {key === "development" && (
+                <div className="nav-heading">开发与验证</div>
               )}
-              {key === "inbox" && (
-                <b>
-                  {workspaceData?.inbox.filter(
-                    (item) => item.state === "pending",
-                  ).length ?? 0}
-                </b>
+              {key === "agents" && (
+                <div className="nav-heading">Agent 与任务</div>
               )}
-              {key === "search" && <kbd>⌘ K</kbd>}
-            </button>
+              <button
+                title={title}
+                aria-label={
+                  key === "search"
+                    ? "搜索知识与代码"
+                    : key === "inbox"
+                      ? "收件箱"
+                      : title
+                }
+                onClick={() => {
+                  // Explicit navigation supersedes a deep link still loading its snapshot.
+                  restoringLocation.current = null;
+                  setPage(key);
+                }}
+                className={
+                  page === key ||
+                  (page === "native" && key === "chat") ||
+                  ((page === "proposals" || page==="plugins") && key === "agents")
+                    ? "selected"
+                    : ""
+                }
+                aria-current={
+                  page === key ||
+                  (page === "native" && key === "chat") ||
+                  ((page === "proposals" || page==="plugins") && key === "agents")
+                    ? "page"
+                    : undefined
+                }
+              >
+                <Icon size={17} />
+                <span>{title}</span>
+                {key === "todos" && (
+                  <b>
+                    {repoData?.todos.filter(
+                      (t) => t.snapshotId === snapshotId && isActiveTodo(t),
+                    ).length ?? 0}
+                  </b>
+                )}
+                {key === "inbox" && (
+                  <b>
+                    {workspaceData?.inbox.filter(
+                      (item) => item.state === "pending",
+                    ).length ?? 0}
+                  </b>
+                )}
+              </button>
+            </Fragment>
           ))}
         </nav>
         <div className="sidebar-separator" />
@@ -1613,13 +1718,6 @@ export default function App() {
           <small>{snapshot ? time(snapshot.createdAt) : "等待首次同步"}</small>
         </div>
         <div className="sidebar-bottom">
-          <div className="source-integrity">
-            <ShieldCheck size={17} />
-            <div>
-              <strong>知识与源码分离</strong>
-              <span>补丁不自动写回工程</span>
-            </div>
-          </div>
           <button
             title="功能导览"
             aria-label="功能导览"
@@ -1643,9 +1741,6 @@ export default function App() {
             项目与设置
             <ChevronRight size={14} />
           </button>
-          <span className="sidebar-version">
-            CODEBASE WORKBENCH <span>0.1</span>
-          </span>
         </div>
       </aside>
       <main className={`main-content page-${page}`}>
@@ -1748,6 +1843,114 @@ export default function App() {
           </div>
         ) : (
           <>
+            {page === "native" && (
+              <NativeDsh
+                onAll={() => setPage("chat")}
+                key={snapshot.id}
+                repoId={repo.id}
+                snapshotId={snapshot.id}
+              />
+            )}
+            {page === "records" && (
+              <EngineeringRecords
+                key={snapshot.id}
+                repoId={repo.id}
+                snapshotId={snapshot.id}
+                onTask={(id) => {
+                  setDevId(id);
+                  setPage("development");
+                }}
+                onReport={(id) => {
+                  setTestStarter({ links: {}, title: "", reportId: id });
+                  setPage("testing");
+                }}
+                onTodo={(id) => {
+                  setSelectedTodoId(id);
+                  setPage("todos");
+                }}
+                onArticle={(id) => openArticle(id, snapshot.id)}
+                onFile={(path, line) => navigate(path, line, snapshot.id)}
+              />
+            )}
+            {page === "automation" && (
+              <div className="ax-page">
+                <div className="ax-grid">
+                  {workflowPanel}
+                  <section className="ax-card">
+                    <h3>执行策略</h3>
+                    <p>只读执行，失败后暂停。可单独配置超时重试。</p>
+                    <p>
+                      基线同步 ·{" "}
+                      {repo.dailySync ? "每日 03:00（上海）" : "仅手动"}　分析 ·{" "}
+                      {repo.autoAnalyze ? "同步后增量更新" : "按需"}
+                    </p>
+                    <div className="ax-bar">
+                      <Button onClick={() => setPage("settings")}>
+                        管理同步
+                      </Button>
+                      <Button onClick={() => setPage("activity")}>
+                        执行记录
+                      </Button>
+                      <Button onClick={() => setPage("inbox")}>处理异常</Button>
+                    </div>
+                  </section>
+                </div>
+              </div>
+            )}
+            {(page === "agents" || page === "proposals" || page==="plugins") && (
+              <div className="ax-page">
+                <div className="ax-tabs">
+                  <button
+                    aria-pressed={page === "agents"}
+                    onClick={() => setPage("agents")}
+                  >
+                    工程查询与接入
+                  </button>
+                  <button
+                    aria-pressed={page === "proposals"}
+                    onClick={() => setPage("proposals")}
+                  >
+                    提案审核
+                  </button>
+                  <button aria-pressed={page==="plugins"} onClick={()=>setPage("plugins")}>dsh 插件</button>
+                </div>
+                {page==="plugins"?<PluginSettings key={snapshot.id} repo={repo.id} snapshot={snapshot.id}/>:page === "agents" ? (
+                  <AgentAccess
+                    key={snapshot.id}
+                    repoId={repo.id}
+                    snapshotId={snapshot.id}
+                    previousId={snapshot.previousId}
+                    onLink={({ version, item }) => {
+                      setPinnedSnapshot(version);
+                      if (item.articleId) openArticle(item.articleId, version);
+                      else if (item.taskId) {
+                        setDevId(item.taskId);
+                        setPage("development");
+                      } else if (item.caseId) {
+                        setTestStarter({
+                          caseId: item.caseId,
+                          title: "",
+                          links: {},
+                        });
+                        setPage("testing");
+                      } else if (item.todoId) {
+                        setSelectedTodoId(item.todoId);
+                        setPage("todos");
+                      } else if (item.path)
+                        navigate(item.path, item.line ?? 1, version);
+                    }}
+                    onFile={(path, line) => navigate(path, line, snapshot.id)}
+                    onArticle={(id) => openArticle(id, snapshot.id)}
+                  />
+                ) : (
+                  <AgentProposals
+                    key={snapshot.id}
+                    repoId={repo.id}
+                    snapshotId={snapshot.id}
+                  />
+                )}
+              </div>
+            )}
             {page === "code" && (
               <>
                 <div className="context-strip">
@@ -2885,10 +3088,19 @@ export default function App() {
                             <MessagesSquare size={15} />
                             修复讨论
                           </span>
-                          {conversation?.todoId === todo.id &&
-                            conversation.sessionId && (
-                              <Pill tone="subtle">会话已保存</Pill>
-                            )}
+                          {conversation?.todoId === todo.id && (
+                            <button
+                              className="button small"
+                              onClick={() => {
+                                setNativeId("");
+                                setChatInitialId(conversation.id);
+                                setPinnedSnapshot(conversation.snapshotId);
+                                setPage("chat");
+                              }}
+                            >
+                              在会话中打开 <ArrowUpRight size={13} />
+                            </button>
+                          )}
                         </div>
                         {chatBox(true)}
                       </div>
@@ -2964,13 +3176,72 @@ export default function App() {
                           </dd>
                         </dl>
                       )}
+                      {repoData.paths && (
+                        <dl>
+                          <dt>工程 ID · MCP</dt>
+                          <dd>
+                            <code>{repo.id}</code>
+                          </dd>
+                          {repo.kind !== "repo" && (
+                            <>
+                              <dt>同步镜像</dt>
+                              <dd>
+                                <code>{repoData.paths.baseline}</code>
+                              </dd>
+                            </>
+                          )}
+                          <dt>只读分析快照</dt>
+                          <dd>
+                            <code>
+                              {repoData.paths.snapshots}/{snapshot.id}
+                            </code>
+                          </dd>
+                        </dl>
+                      )}
+                      <form
+                        className="setting-row"
+                        style={{ gap: 12 }}
+                        key={repo.id + repo.developmentRoot}
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          const path = new FormData(event.currentTarget).get(
+                            "path",
+                          );
+                          void run(async () => {
+                            await api(`/repos/${repo.id}/development-root`, {
+                              method: "PUT",
+                              body: { path },
+                            });
+                            await reloadRepo();
+                          });
+                        }}
+                      >
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <strong>独立开发目录</strong>
+                          <small>
+                            {repo.developmentRoot
+                              ? "已配置 · " + repo.developmentRoot
+                              : "当前使用临时索引副本"}
+                          </small>
+                          <p>
+                            仅用于开发，需与基线提交一致且无本地修改。留空使用临时副本。
+                          </p>
+                          <input
+                            style={{ width: "100%", marginTop: 8 }}
+                            aria-label="独立开发目录"
+                            name="path"
+                            defaultValue={repo.developmentRoot ?? ""}
+                            placeholder="/home/user/dev/project"
+                          />
+                        </div>
+                        <button className="button small" type="submit">
+                          校验并保存
+                        </button>
+                      </form>
                       <div className="setting-row">
                         <div>
                           <strong>每日同步主线</strong>
-                          <p>
-                            每天
-                            03:00（Asia/Shanghai）；服务需保持运行。错过执行会在启动后补一次。
-                          </p>
+                          <p>上海时间 03:00，错过后启动时补一次。</p>
                           {repo.nextSyncAt && (
                             <small>下次：{time(repo.nextSyncAt)}</small>
                           )}
@@ -3090,23 +3361,15 @@ export default function App() {
                     </section>
                   </div>
                   <div className="settings-group">
-                    <WorkflowPanel
-                      key={workVersion}
-                      onDiscuss={(id) =>
-                        void openDiscussion({ kind: "workflow", id })
-                      }
-                      repoId={repo.id}
-                      snapshotId={repo.currentSnapshot ?? ""}
-                      busy={busy || syncing}
-                      jobs={jobs}
-                      notify={notify}
-                      onOpen={(id, version) => {
-                        setChatInitialId(id);
-                        setPinnedSnapshot(version);
-                        setPage("chat");
-                      }}
-                      onJob={registerJob}
-                    />
+                    <section className="card">
+                      <div className="card-title">
+                        <FlowIcon size={17} />
+                        <h3>工作流</h3>
+                        <Button small onClick={() => setPage("automation")}>
+                          管理工作流 <ChevronRight size={14} />
+                        </Button>
+                      </div>
+                    </section>
                     <section className="card">
                       <div className="card-title">
                         <Terminal size={17} />
@@ -3121,7 +3384,7 @@ export default function App() {
                         </dd>
                         <dt>接口</dt>
                         <dd>
-                          <code>dsh headless --json --session-id …</code>
+                          <code>dsh acp · session/resume</code>
                         </dd>
                         <dt>凭据</dt>
                         <dd>
@@ -3130,8 +3393,8 @@ export default function App() {
                         </dd>
                         <dt>权限</dt>
                         <dd>
-                          read-only + approval-policy
-                          never；补丁以文本返回，由应用在临时 worktree 验证。
+                          只读
+                          MCP，拒绝自动授权。补丁以文本返回，由应用在隔离目录验证。
                         </dd>
                         <dt>当前状态</dt>
                         <dd>{boot?.dsh.message}</dd>
@@ -3180,7 +3443,7 @@ export default function App() {
           <section
             className={`global-chat-host ${page === "chat" ? "chat-full" : "chat-dock"}`}
             hidden={page !== "chat" && !chatOpen}
-            aria-label={page === "chat" ? "知识问答" : "上下文会话"}
+            aria-label={page === "chat" ? "全部会话" : "上下文会话"}
           >
             {page !== "chat" && (
               <header className="chat-dock-heading">
@@ -3232,6 +3495,48 @@ export default function App() {
               snapshot={snapshot}
               snapshots={repoData?.snapshots ?? []}
               conversations={repoData?.conversations ?? []}
+              links={repoData?.conversationLinks ?? []}
+              todos={repoData?.todos ?? []}
+              full={page === "chat"}
+              nativeId={page === "chat" ? nativeId : ""}
+              openNative={(id, version) => {
+                if (id === "new") {
+                  setPage("native");
+                  return;
+                }
+                if (id) setPinnedSnapshot(version);
+                setNativeId(id);
+              }}
+              onOrigin={(c, target) => {
+                const origin =
+                  c.messages.find((m) => m.role === "user")?.context?.[0]
+                    ?.focus ?? c.context?.[0]?.focus;
+                if (c.todoId) {
+                  setChatOpen(false);
+                  setConversationId(c.id);
+                  setConversation(c);
+                  setSelectedTodoId(c.todoId);
+                  setPinnedSnapshot(c.snapshotId);
+                  setPage("todos");
+                  return;
+                }
+                if (origin?.kind === "article")
+                  openArticle(origin.articleId, origin.snapshotId);
+                else if (origin?.kind === "code")
+                  navigate(
+                    origin.path,
+                    origin.line,
+                    origin.snapshotId,
+                    origin.endLine,
+                  );
+                else if (target) void openWork(target, c.snapshotId);
+                else if (c.nativeSource) {
+                  setPinnedSnapshot(c.snapshotId);
+                  setNativeId(c.nativeSource.sessionId);
+                  return;
+                }
+                setChatOpen(true);
+              }}
               jobs={jobs}
               busy={busy}
               starter={chatStarter}

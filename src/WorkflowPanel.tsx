@@ -18,6 +18,7 @@ import "./workflow-panel.css";
 import { MessagesSquare as DiscussIcon } from "lucide-react";
 
 type Props = {
+  requestedFlow?: string;
   onDiscuss: (id: string) => void;
   repoId: string;
   snapshotId: string;
@@ -60,6 +61,8 @@ const inputOf = ({
   name,
   prompt,
   steps,
+  retries,
+  changedPath,
   trigger,
   time,
   enabled,
@@ -67,6 +70,8 @@ const inputOf = ({
   name,
   prompt,
   steps,
+  retries,
+  changedPath,
   trigger,
   time,
   enabled,
@@ -106,6 +111,10 @@ function WorkflowEditor({
           prompt: input.prompt.trim(),
           time: input.time || "09:00",
           enabled: automatic && input.enabled,
+          changedPath:
+            input.trigger === "snapshot"
+              ? input.changedPath?.trim() || undefined
+              : undefined,
         });
       }}
     >
@@ -228,6 +237,33 @@ function WorkflowEditor({
           </button>
         </div>
       )}
+      <div className="workflow-fields">
+        <label>
+          连接中断或超时重试
+          <select
+            value={input.retries ?? 0}
+            onChange={(e) =>
+              setInput({ ...input, retries: Number(e.target.value) })
+            }
+          >
+            <option value={0}>不重试</option>
+            <option value={1}>最多 1 次</option>
+            <option value={2}>最多 2 次</option>
+          </select>
+        </label>
+        {input.trigger === "snapshot" && (
+          <label>
+            变更路径条件
+            <input
+              placeholder="留空匹配所有新快照"
+              value={input.changedPath ?? ""}
+              onChange={(e) =>
+                setInput({ ...input, changedPath: e.target.value })
+              }
+            />
+          </label>
+        )}
+      </div>
       {automatic && (
         <p className="workflow-warning">
           启用后将自动调用 dsh。
@@ -282,11 +318,17 @@ function ProjectWorkflows({
   jobs,
   onOpen,
   onDiscuss,
+  requestedFlow,
   onJob,
   notify,
 }: Props) {
   const url = `/repos/${repoId}/workflows`;
   const [rows, setRows] = useState<WorkflowRow[]>();
+  const destination = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (requestedFlow && rows)
+      destination.current?.scrollIntoView({ block: "center" });
+  }, [requestedFlow, !!rows]);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [editing, setEditing] = useState("");
@@ -399,7 +441,7 @@ function ProjectWorkflows({
       </header>
       <p>
         {snapshotId
-          ? "运行与材料预览使用项目最新快照，时间为上海时间。"
+          ? "预览与执行均使用最新快照 · 上海时间"
           : "暂无可用快照。可先保存工作流，待同步后运行。"}
       </p>
       {error && (
@@ -419,7 +461,12 @@ function ProjectWorkflows({
         const action = confirm?.id === row.id ? confirm.type : null;
         const toggle = row.enabled ? "暂停工作流" : "启用工作流";
         return (
-          <article key={row.id} aria-label={row.name}>
+          <article
+            key={row.id}
+            aria-label={row.name}
+            ref={row.id === requestedFlow ? destination : undefined}
+            aria-current={row.id === requestedFlow ? "true" : undefined}
+          >
             {editing === row.id ? (
               editor(row)
             ) : (
@@ -427,6 +474,11 @@ function ProjectWorkflows({
                 <div className="workflow-main">
                   <div>
                     <strong>{row.name}</strong>
+                    <span>
+                      v{row.revision ?? 1}{" "}
+                      {row.changedPath && "· " + row.changedPath}{" "}
+                      {!!row.retries && "· 最多重试 " + row.retries + " 次"}
+                    </span>
                     <span>
                       {row.trigger === "manual"
                         ? "仅手动"
@@ -513,10 +565,63 @@ function ProjectWorkflows({
                     </p>
                   ))}
                 </details>
+                {!!row.history?.length && (
+                  <details className="workflow-prompt">
+                    <summary>历史配置 · {row.history.length}</summary>
+                    {row.history.map((h) => (
+                      <div key={h.revision}>
+                        <p>
+                          v{h.revision} · {h.input.name} · {formatTime(h.at)}
+                        </p>
+                        <p>
+                          {[h.input.prompt, ...(h.input.steps ?? [])].join(
+                            "\n",
+                          )}
+                        </p>
+                        <button
+                          className="button small"
+                          disabled={locked || status === "running"}
+                          onClick={() =>
+                            save({ ...h.input, enabled: false }, row.id)
+                          }
+                        >
+                          恢复为停用版本
+                        </button>
+                      </div>
+                    ))}
+                  </details>
+                )}
+                {row.lastSkip && (
+                  <p>
+                    {row.lastSkip.reason} · {formatTime(row.lastSkip.at)}
+                  </p>
+                )}
                 {last && (
                   <div className="workflow-result">
                     {last.manual ? "手动" : "自动"} · {formatTime(last.at)}{" "}
                     {status && statusNames[status]}
+                    {last.revision === row.revision &&
+                      last.snapshotId === snapshotId &&
+                      (status === "failed" || status === "cancelled") && (
+                        <button
+                          disabled={locked || busy}
+                          onClick={() =>
+                            void mutate(async () => {
+                              const r = await post<{
+                                job: Job;
+                                conversation: Conversation;
+                              }>(url + "/" + row.id + "/continue");
+                              onJob(r.job);
+                              onOpen(
+                                r.conversation.id,
+                                r.conversation.snapshotId,
+                              );
+                            })
+                          }
+                        >
+                          从失败步骤继续
+                        </button>
+                      )}
                     <button
                       onClick={() =>
                         onOpen(last.conversationId, last.snapshotId)

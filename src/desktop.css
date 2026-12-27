@@ -305,3 +305,23 @@
     font-size: 13px;
   }
 }
+.app-shell .sidebar nav > button:not(.selected):not(:hover),
+.app-shell .sidebar-bottom > button:not(.selected):not(:hover) {
+  color: #4c607e;
+}
+.app-shell :is(input, textarea, select, summary):focus-visible {
+  outline: 2px solid #3367ca;
+  outline-offset: 1px;
+}
+.page-automation .ax-grid {
+  grid-template-columns: minmax(0, 1fr) minmax(310px, 26%);
+}
+.page-automation .workflow-panel {
+  min-width: 0;
+  font-size: 13px;
+}
+.page-automation .workflow-panel h3 {
+  font-size: 15px;
+  font-weight: 600;
+  color: #253d5e;
+}

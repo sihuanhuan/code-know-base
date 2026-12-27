@@ -37,7 +37,7 @@ type Props = {
   setLimit: (limit: number) => void;
   go: (step: number) => void;
 };
-function Panel({
+export function Panel({
   icon: Icon,
   title,
   meta,
@@ -59,7 +59,7 @@ function Panel({
     </section>
   );
 }
-function Row({ name, children }: { name: string; children: ReactNode }) {
+export function Row({ name, children }: { name: string; children: ReactNode }) {
   return (
     <div className="row">
       <small>{name}</small>
@@ -67,7 +67,7 @@ function Row({ name, children }: { name: string; children: ReactNode }) {
     </div>
   );
 }
-function Picks({
+export function Picks({
   options,
   selected,
   pick,
@@ -90,7 +90,7 @@ function Picks({
     </div>
   );
 }
-function Signal({
+export function Signal({
   good = false,
   children,
 }: {
@@ -104,7 +104,7 @@ function Signal({
     </div>
   );
 }
-function Steps({ items, index }: { items: string[]; index: number }) {
+export function Steps({ items, index }: { items: string[]; index: number }) {
   return (
     <div className="steps">
       {items.map((s, i) => (

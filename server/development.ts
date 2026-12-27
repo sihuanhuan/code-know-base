@@ -1,3 +1,4 @@
+import { withDevelopmentSource } from "./development-source.ts";
 import type { Express } from "express";
 import { hasLocalTest, runLocalTest } from "./delivery.ts";
 import { importLocalResult } from "./test-runs.ts";
@@ -405,21 +406,29 @@ export function registerDevelopment(
         const ask = async (develop: boolean) => {
           signal.throwIfAborted();
           const { prompt } = ai.prepareChat({
+            background: true,
             repoId: task.repoId,
             snapshotId: snap.id,
             text: promptFor(task, develop, catalog),
             path: develop ? task.plan?.files[0] : task.files[0],
           });
-          const result = await ai.dsh
-            .run({
-              cwd: repos.root(snap.id),
-              prompt,
-              signal,
-              onEvent: () => {},
-            })
-            .catch(() => {
-              throw new Error("dsh 执行失败，请检查模型连接和超时设置");
-            });
+          const result = await withDevelopmentSource(
+            repos,
+            snap,
+            signal,
+            (cwd) =>
+              ai.dsh
+                .run({
+                  cwd,
+                  repoId:task.repoId,
+                  prompt,
+                  signal,
+                  onEvent: () => {},
+                })
+                .catch(() => {
+                  throw new Error("dsh 执行失败，请检查模型连接和超时设置");
+                }),
+          );
           signal.throwIfAborted();
           return result.text;
         };
@@ -526,8 +535,8 @@ export function registerDevelopment(
               task.repoId,
               task.change.root,
               testPlan,
-              testPlan.caseIds.map(
-                (id) => store.get<TestCase>("test-case", id)!,
+              testPlan.caseIds.map((id) =>
+                store.get<TestCase>("test-case", id)!,
               ),
               signal,
             );

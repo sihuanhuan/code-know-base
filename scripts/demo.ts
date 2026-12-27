@@ -373,7 +373,7 @@ async function tour(
   await click("插入对比图");
   await tap(by(".visual-bars button").nth(1), 1700);
   await caption("把反复核对的步骤写进工作流，默认手动触发。", "工作流与记录");
-  await tap(nav("项目与设置"), 1300);
+  await tap(nav("自动化"), 1300);
   await click("新建工作流");
   const flow = app.getByRole("region", { name: "工作流" });
   await fill(flow.getByLabel("工作流名称"), "配额边界复核");
@@ -391,7 +391,7 @@ async function tour(
   await expect(flow.locator(".context-trace")).toHaveCount(2);
   await caption("预览只准备材料。已运行的分析和讨论可以从任务记录回看。");
   await tap(nav("任务记录"), 2100);
-  await tap(nav("知识问答"), 1300);
+  await tap(nav("会话"), 1300);
   await caption(
     "回到原来的讨论。知识、需求和待办已经分别保存，还可以继续追问。",
   );

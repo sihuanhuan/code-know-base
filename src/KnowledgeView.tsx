@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef, useDeferredValue } from "react";
+import { useLayoutEffect, useState, useEffect, useMemo, useRef, useDeferredValue } from "react";
 import {
   BookOpen,
   Search,
@@ -159,9 +159,12 @@ export default function KnowledgeView({
     [selectedExcerpt, setSelectedExcerpt] = useState(""),
     [linkError, setLinkError] = useState("");
   const [reviews, setReviews] = useState<KnowledgeReview[]>([]);
-  const [interactiveItems, setInteractiveItems] = useState<KnowledgeInteractive[]>([]);
+  const [interactiveItems, setInteractiveItems] = useState<
+    KnowledgeInteractive[]
+  >([]);
   const [interactiveEditor, setInteractiveEditor] = useState(false);
-  const [sideInteractive, setSideInteractive] = useState<KnowledgeInteractive | null>(null);
+  const [sideInteractive, setSideInteractive] =
+    useState<KnowledgeInteractive | null>(null);
   const articleScroll = useRef<HTMLDivElement>(null);
   const readingCallback = useRef(onReading);
   readingCallback.current = onReading;
@@ -335,7 +338,7 @@ export default function KnowledgeView({
   }, [article]);
   const showGraph = !!article && graph === article.id;
   const verification = article
-    ? article.verification ?? (article.origin === "user" ? "verified" : "ai")
+    ? (article.verification ?? (article.origin === "user" ? "verified" : "ai"))
     : "ai";
   useEffect(() => setGraph(""), [article?.id, editorOpen]);
   const selectArticle = (next: KnowledgeArticle) => {
@@ -413,7 +416,7 @@ export default function KnowledgeView({
       (!initialArticleId || opened.current === initialArticleId),
   );
   useEffect(() => setSelectedExcerpt(""), [article?.id]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     // Wait for a requested revision to resolve before updating the URL or global focus.
     if (
       !foldersReady ||
@@ -455,15 +458,16 @@ export default function KnowledgeView({
     void post<Job>(`/snapshots/${snapshot.id}/knowledge`, { force })
       .then(onJob)
       .catch(notify);
-  const setVerification = async (
-    value: "ai" | "partial" | "verified",
-  ) => {
+  const setVerification = async (value: "ai" | "partial" | "verified") => {
     if (!article) return;
     try {
-      const updated = await api<KnowledgeArticle>(`/knowledge/${article.id}/review`, {
-        method: "PATCH",
-        body: { verification: value },
-      });
+      const updated = await api<KnowledgeArticle>(
+        `/knowledge/${article.id}/review`,
+        {
+          method: "PATCH",
+          body: { verification: value },
+        },
+      );
       setArticles((prev) =>
         prev.map((row) => (row.id === updated.id ? updated : row)),
       );
@@ -483,7 +487,9 @@ export default function KnowledgeView({
       return;
     try {
       await api(`/knowledge/${article.id}`, { method: "DELETE" });
-      setArticles((prev) => prev.filter((row) => row.seriesId !== article.seriesId));
+      setArticles((prev) =>
+        prev.filter((row) => row.seriesId !== article.seriesId),
+      );
       setLinkedArticle(null);
       setSelectedId("");
       setRevisionId("");
@@ -836,7 +842,12 @@ export default function KnowledgeView({
                   onClick={() => void save()}
                 >
                   <Save size={14} />
-                  {editor.articleId ? "保存知识文章" : "保存笔记"}
+                  {editor.articleId &&
+                  articles.some(
+                    (a) => a.id === editor.articleId && a.origin === "dsh",
+                  )
+                    ? "保存知识文章"
+                    : "保存笔记"}
                 </button>
               </div>
             </div>
@@ -910,9 +921,7 @@ export default function KnowledgeView({
                 </button>
                 <button
                   title={
-                    article.origin === "user"
-                      ? "编辑个人笔记"
-                      : "编辑知识文章"
+                    article.origin === "user" ? "编辑个人笔记" : "编辑知识文章"
                   }
                   onClick={() => {
                     if (editor) {
@@ -1059,14 +1068,24 @@ export default function KnowledgeView({
                       >
                         <Star
                           size={14}
-                          className={verification === "verified" ? "verified" : ""}
-                          fill={verification === "verified" ? "currentColor" : "none"}
+                          className={
+                            verification === "verified" ? "verified" : ""
+                          }
+                          fill={
+                            verification === "verified"
+                              ? "currentColor"
+                              : "none"
+                          }
                         />
                       </button>
                       <Star
                         size={14}
-                        className={verification === "verified" ? "verified" : ""}
-                        fill={verification === "verified" ? "currentColor" : "none"}
+                        className={
+                          verification === "verified" ? "verified" : ""
+                        }
+                        fill={
+                          verification === "verified" ? "currentColor" : "none"
+                        }
                       />
                     </span>
                   </div>
@@ -1335,44 +1354,33 @@ export default function KnowledgeView({
             <span className="welcome-icon">
               <BookOpen size={28} />
             </span>
-            <h2>把代码分析，留下来。</h2>
+            <h2>当前快照暂无文章</h2>
             <p>
-              将零散函数讲解整理成持续可读的主题知识，
-              <br />
-              每篇文章保留源码证据、快照版本与历史修订。
+              手写一篇笔记，或让 dsh
+              根据源码生成概览、生命周期、调用链和风险分析。
             </p>
-            <div className="knowledge-topic-grid">
-              {[
-                ["01", "工程概览", "职责、边界与构建上下文"],
-                ["02", "生命周期", "初始化、注册与资源释放"],
-                ["03", "状态与调用链", "数据流转、核心回调与关联"],
-                ["04", "风险与验证", "约束、未知项与验证清单"],
-              ].map(([n, title, detail]) => (
-                <div key={n}>
-                  <span>{n}</span>
-                  <strong>{title}</strong>
-                  <small>{detail}</small>
-                </div>
-              ))}
+            <div className="knowledge-start">
+              <button className="button" onClick={createNote}>
+                <Plus size={14} /> 写笔记
+              </button>
+              <button
+                className="button primary"
+                onClick={() => generate()}
+                disabled={busy}
+              >
+                <Sparkles size={14} />
+                生成四篇主题知识
+              </button>
             </div>
-            <button
-              className="button primary"
-              onClick={() => generate()}
-              disabled={busy}
-            >
-              <Sparkles size={14} />
-              生成四篇主题知识
-            </button>
-            <button
-              className="welcome-secondary"
-              onClick={() => setTab("functions")}
-            >
-              先阅读已有的 {symbols.filter((s) => s.brief).length} 份函数讲解{" "}
-              <ArrowUpRight size={13} />
-            </button>
-            <small className="welcome-note">
-              整个范围的函数分析完成后，也会自动沉淀主题知识。
-            </small>
+            {symbols.some((s) => s.brief) && (
+              <button
+                className="welcome-secondary"
+                onClick={() => setTab("functions")}
+              >
+                查看 {symbols.filter((s) => s.brief).length} 份函数讲解{" "}
+                <ArrowUpRight size={13} />
+              </button>
+            )}
           </div>
         )}
         {sideInteractive && (
@@ -1382,31 +1390,34 @@ export default function KnowledgeView({
               aria-label="关闭侧边交互网页"
               onClick={() => setSideInteractive(null)}
             />
-            <aside className="knowledge-interactive-side" aria-label="侧边交互网页">
-            <header>
-              <strong>{sideInteractive.title}</strong>
-              <button
-                title="关闭侧边交互网页"
-                aria-label="关闭侧边交互网页"
-                onClick={() => setSideInteractive(null)}
-              >
-                <X size={14} />
-              </button>
-            </header>
-            {sideInteractive.kind === "html" ? (
-              <iframe
-                className="knowledge-interactive-frame"
-                sandbox="allow-scripts"
-                src={interactiveViewUrl(sideInteractive.id)}
-                title={sideInteractive.title}
-              />
-            ) : (
-              <iframe
-                className="knowledge-interactive-frame"
-                src={sideInteractive.url}
-                title={sideInteractive.title}
-              />
-            )}
+            <aside
+              className="knowledge-interactive-side"
+              aria-label="侧边交互网页"
+            >
+              <header>
+                <strong>{sideInteractive.title}</strong>
+                <button
+                  title="关闭侧边交互网页"
+                  aria-label="关闭侧边交互网页"
+                  onClick={() => setSideInteractive(null)}
+                >
+                  <X size={14} />
+                </button>
+              </header>
+              {sideInteractive.kind === "html" ? (
+                <iframe
+                  className="knowledge-interactive-frame"
+                  sandbox="allow-scripts"
+                  src={interactiveViewUrl(sideInteractive.id)}
+                  title={sideInteractive.title}
+                />
+              ) : (
+                <iframe
+                  className="knowledge-interactive-frame"
+                  src={sideInteractive.url}
+                  title={sideInteractive.title}
+                />
+              )}
             </aside>
           </>
         )}

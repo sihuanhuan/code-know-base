@@ -138,3 +138,9 @@
     gap: 4px;
   }
 }
+
+.workflow-panel > article[aria-current="true"] {
+  box-shadow: inset 3px 0 var(--blue);
+  background: #f5f8ff;
+  padding-inline: 12px;
+}

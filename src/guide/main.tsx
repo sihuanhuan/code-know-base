@@ -26,8 +26,9 @@ import {
   Workflow,
 } from "lucide-react";
 import { Scene } from "./Scenes";
+import { V2Scene, v2Chapters } from "./V2Scene";
 import "./guide.css";
-const chapters = [
+const classic = [
   {
     id: "chat",
     icon: MessagesSquare,
@@ -159,13 +160,13 @@ const chapters = [
     icon: Workflow,
     label: "工作流与任务",
     title: "每天检查关注目录的变化",
-    page: "项目与设置",
-    url: "settings",
+    page: "自动化",
+    url: "automation",
     actions: ["预览材料", "查看模拟执行"],
     steps: [
       "选择触发规则，核对只读工作流中的两个步骤。",
       "预览列出准备提交的材料和缺失信息，不调用模型。",
-      "任务记录提供步骤、日志和失败原因。由对话生成的流程默认停用，需在项目设置中启用。",
+      "任务记录提供步骤、日志和失败原因。由对话生成的流程默认停用，需在「自动化」中启用。",
     ],
   },
   {
@@ -197,7 +198,7 @@ const chapters = [
     ],
   },
 ];
-const entryPoints = [
+const classicEntries = [
   "顶栏「提问」 → 输入需求 → 加入研发工作台",
   "研发工作台 → 选择需求 → 继续讨论",
   "顶栏「搜索知识与代码」 → 分类结果",
@@ -207,17 +208,18 @@ const entryPoints = [
   "研发工作台 → 开发计划 → 导入统一 diff",
   "测试验证 → 用例 → 计划 → 执行 → 报告",
   "知识问答 → 整理对话 → 知识库 → 生成知识合并稿",
-  "项目与设置 → 工作流 → 预览材料",
+  "自动化 → 工作流 → 预览材料",
   "收件箱 → 关注项 → 知识复核",
   "项目与设置 → 接入项目 → 知识分析范围",
 ];
-const names = ["从想法到需求", "理解工程", "修改与验证", "沉淀与维护"];
-const starts = [0, 2, 5, 8];
-const readHash = () =>
-  Math.max(
+const fromHash = () => {
+  const v2 = v2Chapters.some((c) => "#" + c.id === location.hash);
+  const index = Math.max(
     0,
-    chapters.findIndex((c) => "#" + c.id === location.hash),
+    (v2 ? v2Chapters : classic).findIndex((c) => "#" + c.id === location.hash),
   );
+  return { v2, index };
+};
 const pad = (n: number) => String(n).padStart(2, "0");
 const isOnline = /^https?:$/.test(location.protocol);
 const query = new URLSearchParams();
@@ -225,10 +227,22 @@ for (const key of ["repo", "snapshot"]) {
   const value = new URLSearchParams(location.search).get(key);
   if (value) query.set(key, value);
 }
-const values = chapters.map(() => 0);
+
 function Guide() {
-  const [index, select] = useState(readHash),
-    [progress, record] = useState(values);
+  const [{ v2, index }, select] = useState(fromHash);
+  const chapters = v2 ? v2Chapters : classic;
+  const names = v2
+    ? ["理解与对话", "评审与维护"]
+    : ["从想法到需求", "理解工程", "修改与验证", "沉淀与维护"];
+  const starts = v2 ? [0, 3] : [0, 2, 5, 8];
+  const entryPoint = v2 ? v2Chapters[index].entry : classicEntries[index];
+  const values = chapters.map(() => 0);
+  const [coreProgress, recordCore] = useState(() => classic.map(() => 0));
+  const [v2Progress, recordV2] = useState(() => v2Chapters.map(() => 0));
+  const [progress, record] = v2
+    ? ([v2Progress, recordV2] as const)
+    : ([coreProgress, recordCore] as const);
+  const CurrentScene = v2 ? V2Scene : Scene;
   const [playing, play] = useState(false),
     [speed, setSpeed] = useState(1);
   const [limit, updateLimit] = useState(20);
@@ -236,10 +250,14 @@ function Guide() {
   const step = progress[index],
     chapter = chapters[index];
   const done = progress.filter((v) => v === 2).length;
-  const show = (n: number) => {
-    select(n);
+  const show = (n: number, newMode = v2) => {
+    select({ v2: newMode, index: n });
     try {
-      history.replaceState(null, "", "#" + chapters[n].id);
+      history.replaceState(
+        null,
+        "",
+        "#" + (newMode ? v2Chapters : classic)[n].id,
+      );
     } catch {}
   };
   const change = (s: number) =>
@@ -261,7 +279,7 @@ function Guide() {
   useEffect(() => {
     const onHash = () => {
       play(false);
-      select(readHash());
+      select(fromHash());
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
@@ -274,7 +292,7 @@ function Guide() {
     }
     const timer = setTimeout(advance, (step === 2 ? 4200 : 5200) / speed);
     return () => clearTimeout(timer);
-  }, [index, step, playing, speed]);
+  }, [v2, index, step, playing, speed]);
   const label =
     step === 2
       ? index === chapters.length - 1
@@ -327,6 +345,26 @@ function Guide() {
         </button>
       </header>
       <aside className="rail">
+        <div className="guide-mode" role="group" aria-label="选择导览路线">
+          <button
+            aria-pressed={!v2}
+            onClick={() => {
+              play(false);
+              if (v2) show(0, false);
+            }}
+          >
+            基础流程
+          </button>
+          <button
+            aria-pressed={v2}
+            onClick={() => {
+              play(false);
+              if (!v2) show(0, true);
+            }}
+          >
+            V2 工程协作
+          </button>
+        </div>
         <div className="summary">
           <span>体验进度</span>
           <b>
@@ -384,8 +422,8 @@ function Guide() {
           onClickCapture={() => play(false)}
           onInput={() => play(false)}
         >
-          <Scene
-            key={index + "-" + run}
+          <CurrentScene
+            key={chapter.id + "-" + run}
             id={chapter.id}
             limit={limit}
             setLimit={(n) => {
@@ -403,7 +441,7 @@ function Guide() {
           </span>
           <div className="advice" role="status">
             {chapter.steps[step]}
-            <small>网站入口　{entryPoints[index]}</small>
+            <small>网站入口　{entryPoint}</small>
           </div>
           <button
             disabled={step === 0}

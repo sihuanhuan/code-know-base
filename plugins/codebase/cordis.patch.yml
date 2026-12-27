@@ -1,0 +1,13 @@
+- insert:
+    - id: codebase-bridge
+      name: '@local/codebase'
+    - id: preset-codebase
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: codebase
+        name: Codebase
+        description: 仅在 Codebase 工程工作区使用，通过只读 MCP 查询绑定的工程快照。
+        order: 20
+        plugins:
+          - id: codebase-agent
+            name: '@local/codebase/agent'

@@ -8,7 +8,7 @@
 2. 当前项目是真实代码还是教学样例；跟踪 ref、分析路径、当前完整 commit SHA、每日同步及自动 AI 开关。
 3. 编译数据库属于哪个快照，工具链、构建产物及生成头文件的绝对路径是否仍有效。
 4. 最近同步、分析、主题沉淀任务的状态；知识是否缺失/过期，有无未处理合并稿或检查失败的 diff。
-5. 最近一次完整备份位置，以及是否实际演练过恢复。当前没有自动备份、正式迁移框架和安全快照清理。
+5. 最近一次完整备份位置，以及是否实际演练过恢复。定时备份需安装 systemd 模板，保留策略只预览。
 
 不能只看首页能打开就判断知识已更新；源码、函数分析、主题文章是独立的状态。
 
@@ -22,7 +22,9 @@
 | `server/repositories.ts` | mirror、worktree、同步、构建数据库映射、补丁检查 | ref、路径、安全范围与临时目录 |
 | `server/indexer.ts` | 保守 C 文本解析、候选边、上下文指纹、TODO/FIXME | 范围/失效逻辑、候选关系 |
 | `server/clangd.ts` | stdio LSP 与按需语义查询 | 定义、引用、调用层次与进程生命周期 |
-| `server/dsh.ts` / `server/process.ts` | CLI 参数、NDJSON、成功判定、超时与取消 | dsh 版本适配；不放知识业务 |
+| `server/dsh.ts` / `server/process.ts` | ACP 协议、成功判定、超时与取消，见 server/acp.ts | dsh 版本适配；不放知识业务 |
+| `plugins/codebase/`、`server/shared-dsh.ts` | 3080 会话、工作区、预设和配置 | [安装、升级与恢复](NATIVE-DSH.md)，覆盖工作区切换和空白会话复用 |
+| `server/agent-access.ts`、`server/mcp.ts`、`src/AgentAccess.tsx` | 客户端模板、本地与远程 MCP | [配置和验收](MCP.md)，切换客户端版本后复查工具清单、快照和提案边界 |
 | `server/ai.ts` | 提示词、输出 Schema、任务互斥、分析/审查/问答/聚合 | AI 流程和上下文预算 |
 | `server/workspace.ts` / `server/workspace-api.ts` | 关注、更新影响、关联、复核、收件回执、接入阶段 | 对象版本边界、后续整理失败隔离、旧摘要单独读取 |
 | `server/chat-work.ts`、`server/conversation-api.ts` | 会话上下文、对象关联、提案和分支 | 仅在服务端按快照读取目标，按版本复核，采纳和写入原子完成。工作流默认停用 |
@@ -54,7 +56,10 @@
 | `COOLDEVICE_TOKEN` | 个人访问令牌；更换后旧浏览器 cookie 需要重新登录 |
 | `DSH_BIN` / `CLANGD_BIN` | `dsh` / `clangd`；systemd 下优先写绝对路径 |
 | `REPO_BIN` | 默认 `repo`，可指定绝对路径 |
-| `DSH_PATCH` | 仓库内 `config/dsh-headless.yml`；可设自定义绝对路径，`none` 禁用 overlay |
+| `DSH_PATCH` | 额外后台配置绝对路径，none 仍加载 config/dsh-native.yml |
+| `COOLDEVICE_SHARED_DSH` | 网站设为 `1` 启用共享，未设置时使用隔离 ACP |
+| `CODEBASE_DATA` | 由 dsh Web 进程读取，须与网站的 `COOLDEVICE_DATA` 一致。也可在项目的 `.cooldevice/dsh-local.json` 绑定 |
+| `COOLDEVICE_MCP_CONFIG` | [按工程授权文件](MCP.md)，默认关闭远程 MCP |
 | `DEEPSEEK_API_KEY` | 可选环境凭据；默认可使用同一用户在 dsh web 配置的凭据 |
 | `DSH_TIMEOUT_MS` | 每次 dsh 进程默认 `180000` 毫秒，不是整个多批任务的总时限 |
 | `MAX_ANALYSIS_SYMBOLS` | 单次函数分析默认 200，上限 1000；每批 8 个，超出标为部分完成 |
@@ -64,7 +69,7 @@
 
 ## 4. 状态与数据不变式
 
-SQLite 中 `records(kind,id,data)` 存元数据和修订，`files`、`symbols`、`edges` 存快照索引，`search_index` 是源码 FTS。知识文章当前经应用检索，并非全都进入同一个 FTS 表。已启用 WAL；现有 `CREATE TABLE IF NOT EXISTS` 不等于迁移框架。
+SQLite 中 `records(kind,id,data)` 存元数据和修订，`files`、`symbols`、`edges` 存快照索引，`search_index` 是源码 FTS。知识文章当前经应用检索，并非全都进入同一个 FTS 表。网站启动时从 user_version 0 事务创建工程快照和调用边索引并升级至 1。MCP 不执行迁移。升级前停止提案写入并做全量备份，在副本启动网站验证，遇到更高版本应使用匹配版本的应用。
 
 - **源码快照：** 固定 Git commit 或 Repo 关注内容指纹和子仓 SHA，索引与当前快照指针在一次事务中发布。失败不切走上一有效版本。源码不变，但编译配置可以显式替换并触发知识失效。
 - **函数分析：** 源码与上下文指纹匹配才可复用；`missing/fresh/stale` 分别表示未分析、已索引范围一致、需要更新。批次保存，后批失败不会撤销已完成批次。
@@ -135,7 +140,7 @@ SQLite 中 `records(kind,id,data)` 存元数据和修订，`files`、`symbols`�
 
 ## 7. 停机备份与同路径恢复
 
-优先使用[离线备份与校验工具](BACKUP.md)，下文保留人工归档流程。推荐在相同绝对路径恢复，避免 Git worktree、编译命令和 dsh cwd 绑定失效。恢复前先在隔离副本上演练。
+定时在线副本只包含数据库。完整恢复优先使用[离线备份与校验工具](BACKUP.md)，下文保留人工归档流程。推荐在相同绝对路径恢复，避免 Git worktree、编译命令和 dsh cwd 绑定失效。恢复前先在隔离副本上演练。
 
 备份前暂停每日同步/自动 AI，等待或取消运行中的任务，再停止服务。当前退出钩子不是完整任务排空器；确认相关 dsh/clangd/构建进程已退出、数据没有其他写入者。不要在写入期间只复制 `knowledge.sqlite`，WAL 可能仍包含已提交内容。
 

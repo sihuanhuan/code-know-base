@@ -10,6 +10,7 @@ export async function api<T = any>(
         : { "Content-Type": "application/json" },
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
   });
+  if(response.status===204) return undefined as T;
   const data = await response.json();
   if (!response.ok) {
     if (response.status === 401)

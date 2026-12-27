@@ -155,3 +155,11 @@
     width: min(100%, 780px);
   }
 }
+.chat-workspace .embedded-native {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.chat-workspace .chat-context-actions .chat-origin {
+  font-weight: 600;
+  white-space: nowrap;
+}

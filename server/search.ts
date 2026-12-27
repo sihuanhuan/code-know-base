@@ -84,7 +84,9 @@ export function searchSnapshot(
           history,
         )
       : [];
-  const knowledge = articles
+  // A pasted document title in the knowledge filter is a direct navigation request.
+  const exactTitles=kind==="knowledge" ? articles.filter(({article})=>article.title.toLowerCase()===q.needle):[];
+  const knowledge = (exactTitles.length ? exactTitles : articles)
     .slice(0, limit)
     .map(({ article }) => articleHit(article, q));
   const refs: Location[] = [];
@@ -140,6 +142,7 @@ export function searchSnapshot(
     .slice(0, limit);
   const symbols = ranked.map(({ s, reason }) => ({
     kind: "symbols",
+    symbolId: s.id,
     title: s.name,
     path: s.path,
     line: s.line,

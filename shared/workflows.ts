@@ -4,6 +4,8 @@ export interface WorkflowInput {
   name: string;
   prompt: string;
   steps?: string[];
+  retries?: number;
+  changedPath?: string;
   trigger: "manual" | "daily" | "snapshot";
   time: string;
   enabled: boolean;
@@ -11,6 +13,9 @@ export interface WorkflowInput {
 export interface Workflow extends WorkflowInput {
   id: string;
   repoId: string;
+  revision?: number;
+  history?: { revision: number; at: string; input: WorkflowInput }[];
+  lastSkip?: { at: string; snapshotId: string; reason: string };
   nextRunAt: string | null;
   seenSnapshot: string | null;
   lastRun?: {
@@ -19,6 +24,7 @@ export interface Workflow extends WorkflowInput {
     snapshotId: string;
     at: string;
     manual: boolean;
+    revision?: number;
   };
 }
 export type WorkflowRow = Workflow & {

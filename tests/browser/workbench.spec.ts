@@ -66,7 +66,7 @@ for (const width of [2048, 2560]) {
     ).toBe(1);
     expect(
       (await size(".settings-group:first-child")).right,
-    ).toBeLessThanOrEqual((await size(".workflow-panel")).left);
+    ).toBeLessThanOrEqual((await size(".settings-group:last-child")).left);
     expect(errors).toEqual([]);
   });
 }
@@ -245,8 +245,8 @@ test("knowledge articles, personal note revisions and independent chat are visib
   await page.getByRole("button", { name: "函数讲解", exact: false }).click();
   await expect(page.locator(".knowledge-list-item")).toHaveCount(6);
   await expect(page.locator(".knowledge-article .markdown")).not.toBeEmpty();
-  await page.getByRole("button", { name: "知识问答", exact: true }).click();
-  await expect(page.locator(".topbar h1")).toHaveText("知识问答");
+  await page.getByRole("button", { name: "会话", exact: true }).click();
+  await expect(page.locator(".topbar h1")).toHaveText("会话");
   await expect(page.getByRole("textbox", { name: "知识库提问" })).toBeVisible();
   await page
     .getByRole("button", { name: "梳理核心数据的更新链路与关键调用。" })
@@ -660,7 +660,7 @@ test("contextual chat preserves selected code, article revision and drafts acros
   );
   await expect(dock.locator(".focus-attachment")).toContainText("v1");
   await dock.getByRole("button", { name: "展开完整会话" }).click();
-  await expect(page.locator(".topbar-title")).toHaveText("知识问答");
+  await expect(page.locator(".topbar-title")).toHaveText("会话");
   await expect(page.getByRole("textbox", { name: "知识库提问" })).toHaveValue(
     "这个约束有什么例外？保留这条未发送草稿。",
   );
@@ -1184,7 +1184,7 @@ test("stale project and snapshot links recover all four sidebar views", async ({
   const nav = page.getByRole("navigation");
   for (const [label, route, content] of [
     ["知识库", "/knowledge", page.getByText("知识目录", { exact: true })],
-    ["知识问答", "/chat", page.getByRole("textbox", { name: "知识库提问" })],
+    ["会话", "/chat", page.getByRole("textbox", { name: "知识库提问" })],
     ["TODO", "/todos", page.locator(".todo-item").first()],
     ["代码浏览", "/code", page.locator(".file-tab")],
   ] as const) {
@@ -1615,6 +1615,8 @@ test("knowledge evidence opens the correct revision diff; workflow preview stays
       new RegExp("snapshot=" + current + ".*line=2"),
     );
     await btn("项目与设置").click();
+    await btn("管理工作流").click();
+    await expect(page).toHaveURL(/\/automation/);
     const panel = page.getByRole("region", { name: "工作流" });
     await btn("新建工作流").click();
     await panel.getByLabel("工作流名称").fill("复核新基线");
@@ -1725,4 +1727,34 @@ test("testing workspace pins a case, records manual evidence and separates simul
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(390);
+});
+
+test("independent development path persists separately from the fixed baseline", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  const { repos } = await (await page.request.get("/api/bootstrap")).json();
+  const demo = repos.find((r: { demo: boolean }) => r.demo);
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "dev-browser-")));
+  const dev = join(dir, "checkout");
+  try {
+    await command("git", ["clone", "--no-hardlinks", demo.source, dev]);
+    await page.goto("/settings?repo=" + demo.id);
+    const path = page.getByLabel("独立开发目录");
+    const save = page.getByRole("button", { name: "校验并保存", exact: true });
+    await path.fill(dev);
+    await save.click();
+    await expect(page.getByText("已配置 · " + dev)).toBeVisible();
+    await page.reload();
+    await expect(path).toHaveValue(dev);
+    await expect(page.getByText("只读分析快照")).toBeVisible();
+    await path.fill("");
+    await save.click();
+    await expect(page.getByText("当前使用临时索引副本")).toBeVisible();
+  } finally {
+    await page.request.put("/api/repos/" + demo.id + "/development-root", {
+      data: { path: "" },
+    });
+    await rm(dir, { recursive: true, force: true });
+  }
 });

@@ -1,3 +1,4 @@
+import RetentionPreview from "./RetentionPreview";
 import { useState } from "react";
 import { HardDrive, RefreshCw } from "lucide-react";
 import type { StorageUsage } from "../server/storage";
@@ -71,6 +72,18 @@ export default function StoragePanel() {
           账户数据单独管理。
         </p>
       )}
+      <RetentionPreview />
+      <details>
+        <summary>在线数据库备份与恢复演练</summary>
+        <p className="quiet">
+          在线备份仅保留 SQLite
+          数据库，源码树、附件和外部工程需另行备份。演练在独立临时目录验证，结束后移除演练副本。
+        </p>
+        <pre>
+          <code>{`npm run backup -- online <数据目录> <新备份目录>
+npm run backup -- drill <备份目录> <已有演练父目录>`}</code>
+        </pre>
+      </details>
       <details>
         <summary>离线备份与恢复</summary>
         <p className="quiet">

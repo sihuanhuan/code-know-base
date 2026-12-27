@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Server } from "node:http";
 import { createApplication } from "../server/index.ts";
-import { NdjsonDecoder, finalResult } from "../server/dsh.ts";
+import { Dsh } from "../server/dsh.ts";
 import { indexCode } from "../server/indexer.ts";
 import { hash, Store } from "../server/store.ts";
 import { safePath, nextDaily } from "../server/repositories.ts";
@@ -33,31 +33,21 @@ after(async () => {
   await rm(data, { recursive: true, force: true });
 });
 
-test("dsh NDJSON preserves fragmented UTF-8 and requires a successful terminal reason", () => {
-  const events: any[] = [],
-    parser = new NdjsonDecoder((e) => events.push(e));
-  const bytes = Buffer.from(
-    '{"type":"text","text":"中文说明"}\n{"type":"final","reason":{"kind":"completed"},"text":"完成"}\n',
+test("background tasks use ACP v1 and can continue a session in the same checkout", async () => {
+  const dsh = new Dsh(runtime.repos.data, runtime.store);
+  dsh.binary = join(process.cwd(), "tests/fixtures/conversation-dsh.cjs");
+  const options = {
+    cwd: runtime.repos.root(repo.currentSnapshot!),
+    prompt: "闲聊演练",
+    onEvent: () => {},
+  };
+  const first = await dsh.run(options);
+  assert.match(first.text, /采样条件/);
+  assert.equal(
+    (await dsh.run({ ...options, sessionId: first.sessionId })).sessionId,
+    first.sessionId,
   );
-  for (let at = 0; at < bytes.length; at += 3)
-    parser.write(bytes.subarray(at, at + 3));
-  parser.end();
-  assert.equal(events[0].text, "中文说明");
-  assert.equal(finalResult(0, events[1], []), "完成");
-  assert.throws(
-    () =>
-      finalResult(
-        0,
-        {
-          type: "final",
-          reason: { kind: "error", error: { message: "missing credentials" } },
-        },
-        [],
-      ),
-    /missing credentials/,
-  );
-  assert.throws(() => finalResult(0, undefined, []), /missing/);
-  assert.throws(() => finalResult(1, events[1], []));
+  await assert.rejects(dsh.run({ ...options, sessionId: "not-found" }), /会话/);
 });
 test("path guards and daily schedule use explicit Asia/Shanghai time", () => {
   for (const path of [
@@ -391,6 +381,18 @@ test("topic knowledge keeps revisions, validates evidence atomically and survive
         .filter((a) => a.snapshotId === snapshot.id)
         .every((a) => a.revision === 2),
     );
+    articles[3].references[0].evidence = articles[0].references[0].evidence;
+    runtime.store.put("knowledge", { ...article, verification: "partial" });
+    const rerun = await finishedJob(
+      runtime.ai.startKnowledge(snapshot, true).id,
+    );
+    assert.equal(rerun.status, "completed", rerun.error ?? "");
+    assert.equal(
+      runtime.ai.knowledge
+        .list(repo.id)
+        .find((a) => a.seriesId === article.seriesId)?.id,
+      article.id,
+    );
   } finally {
     runtime.ai.dsh.run = originalRun;
   }
@@ -450,8 +452,7 @@ test("personal notes retain history and enter knowledge-grounded chat context", 
       started.conversation.id,
     );
     assert.equal((await finishedJob(started.job.id)).status, "completed");
-    assert.ok(prompt.includes(second.content));
-    assert.ok(prompt.includes("Test overview"));
+    assert.equal(prompt,"有哪些已经积累的领域约束？");
     const conversation = await (
       await fetch(`${base}/api/conversations/${started.conversation.id}`)
     ).json();
@@ -786,7 +787,9 @@ test("context attachments resolve exact historical revisions and code ranges bef
   const original = runtime.ai.dsh.run;
   let prompt = "";
   runtime.ai.dsh.run = async (options) => {
-    prompt = options.prompt;
+    prompt = options.instructions!;
+    assert.equal(options.sharedSnapshot, snapshot.id);
+    assert.ok(["解释附件","继续"].includes(options.prompt));
     return { text: "这是受控的关注内容回答。", sessionId: "focus-test" };
   };
   try {
@@ -803,10 +806,10 @@ test("context attachments resolve exact historical revisions and code ranges bef
     assert.equal(response.status, 202);
     const started = await response.json();
     assert.equal((await finishedJob(started.job.id)).status, "completed");
-    assert.ok(
-      prompt.indexOf(first.content) < prompt.indexOf("知识库上下文"),
-      "explicit focus must precede general retrieval",
-    );
+    assert.ok(prompt.includes(first.id));
+    assert.ok(prompt.includes("read_knowledge"));
+    assert.ok(!prompt.includes(first.content));
+    assert.ok(!prompt.includes(attachments[1].content));
     const saved = runtime.store.get<import("../server/types.ts").Conversation>(
       "conversation",
       started.conversation.id,
@@ -820,7 +823,7 @@ test("context attachments resolve exact historical revisions and code ranges bef
     });
     await finishedJob(job.job.id);
     assert.ok(
-      prompt.includes(first.content),
+      prompt.includes(first.id),
       "continuation retains the explicit focus",
     );
     for (const bad of [
@@ -916,4 +919,36 @@ test("classified lookup has independent categories and source backlinks use expl
     history.some((a: any) => a.id === article.id && a.historicalRevision),
   );
   assert.ok(!history.some((a: any) => a.id === updated.id));
+});
+
+test("deleting a note removes its own revisions and interactive pages, preserving other projects", async () => {
+  const snap = runtime.store.snapshot(
+    runtime.store.repo(repo.id)!.currentSnapshot!,
+  )!;
+  const input = {
+    title: "delete test",
+    topic: "note" as const,
+    summary: "",
+    content: "body",
+    references: [],
+    origin: "user" as const,
+  };
+  const first = runtime.ai.knowledge.save(snap, input);
+  const second = runtime.ai.knowledge.save(snap, {
+    ...input,
+    seriesId: first.seriesId,
+  });
+  for (const record of [first, { ...second, id: "elsewhere", repoId: "other" }])
+    runtime.store.put("knowledge-interactive", {
+      ...record,
+      articleId: record.id,
+    });
+  const response = await fetch(base + "/api/knowledge/" + second.id, {
+    method: "DELETE",
+  });
+  assert.equal(response.status, 204);
+  assert.equal(runtime.store.get("knowledge", first.id), undefined);
+  assert.equal(runtime.store.get("knowledge", second.id), undefined);
+  assert.equal(runtime.store.get("knowledge-interactive", first.id), undefined);
+  assert.ok(runtime.store.get("knowledge-interactive", "elsewhere"));
 });

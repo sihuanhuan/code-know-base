@@ -70,7 +70,9 @@ async function fixture(t: TestContext) {
       .map((l) => " " + l + "\n")
       .join("");
   const calls: string[] = [];
-  ai.dsh.run = async ({ prompt }) => {
+  ai.dsh.run = async ({ prompt, cwd }) => {
+    assert.equal(join(cwd, ".."), join(dir, "data", "dev-sources"));
+    assert.equal(await readFile(join(cwd, path), "utf8"), source);
     calls.push(prompt);
     return {
       sessionId: "mock",

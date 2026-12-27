@@ -18,10 +18,16 @@
     "test": "tsx --test tests/*.test.ts",
     "test:browser": "playwright test",
     "backup": "tsx server/backup.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "mcp": "tsx server/mcp.ts",
+    "benchmark": "tsx scripts/benchmark.ts",
+    "fingerprint": "tsx scripts/workspace-fingerprint.ts",
+    "evaluate": "tsx scripts/agent-evaluation.ts",
+    "dsh:web": "node scripts/dsh-web.mjs"
   },
   "dependencies": {
     "@lezer/cpp": "^1.1.6",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@monaco-editor/react": "^4.7.0",
     "diff": "^8.0.4",
     "dotenv": "^17.2.3",
