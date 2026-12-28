@@ -1,6 +1,6 @@
 # 设计约束与维护契约
 
-适用基线：`0.1.0`，2026-12-10。本文的“必须”约束后续实现；架构原因见 [DESIGN.md](DESIGN.md)。调整契约时，应在同一个提交中更新实现、相关测试和文档，并说明已有数据如何兼容。
+适用基线为 `0.1.0`，具体以部署提交为准。本文的“必须”约束后续实现；架构原因见 [DESIGN.md](DESIGN.md)。调整契约时，应在同一个提交中更新实现、相关测试和文档，并说明已有数据如何兼容。
 
 ## 必须保留的契约
 
@@ -38,6 +38,9 @@
 | C27 | 知识文档删除必须由用户显式确认，默认删除整篇文章序列、历史修订和关联交互网页。Agent 不得自动触发删除。交互网页侧边栏支持关闭按钮、遮罩和 `Esc` 退出，不得阻塞正文阅读。 | `server/index.ts`、`src/KnowledgeView.tsx` |
 | C28 | 共享问答仅由 dsh Web 写入。插件按工程、快照和会话目录核对归属，自动预设只作用于工程空白会话。外部追加的消息不触发自动提案或补丁执行。 | `plugins/codebase/`、`server/shared-dsh.ts`、`tests/plugin-settings.test.ts`、`tests/shared-dsh.test.ts` |
 | C29 | 外部 MCP 模板默认只读，按工程独立配置，显式授权后仅增加待审提案。共享插件的 MCP 限定到绑定的快照，站外客户端的会话不导入工作台。 | `server/agent-access.ts`、`server/mcp.ts`、`tests/agent-access.test.ts`、`tests/codebase-agent.test.ts` |
+| C30 | 工程规则仅来自应用与当前工程的受控修订。修改方法不能扩大工具权限或改变执行器。测试与覆盖操作检查规则版本。 | `server/skill-registry.ts`、`server/skill-api.ts`、`tests/skills.test.ts` |
+| C31 | 文件提炼与研究规划分别确认外发范围。密钥独立于业务数据库。模型输出需检查结构，源码引文必须能回到冻结版本。保护人工修订。 | `server/model-api.ts`、`server/core-knowledge.ts`、`tests/core-knowledge.test.ts` |
+| C32 | 会话学习不得额外调用模型或静默发布。确认前核对快照、上下文和源码引用。待审、失效和有争议的问答不得作为已复核知识自动复用。 | `server/learning.ts`、`server/knowledge.ts`、`tests/learning.test.ts` |
 
 ## 当前边界，不应被宣传为已解决
 

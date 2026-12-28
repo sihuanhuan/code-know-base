@@ -1,6 +1,6 @@
 # 维护、演进与交接手册
 
-基线：`0.1.0`，2026-12-10。面向接手开发和个人 Linux 部署维护。安装模板见 [LINUX.md](LINUX.md)，必须保留的行为见 [CONSTRAINTS.md](CONSTRAINTS.md)，功能优先级见 [ROADMAP.md](ROADMAP.md)。
+应用基线为 `0.1.0`，交接时同时记录 Git 提交。面向接手开发和个人 Linux 部署维护。安装模板见 [LINUX.md](LINUX.md)，必须保留的行为见 [CONSTRAINTS.md](CONSTRAINTS.md)，功能优先级见 [ROADMAP.md](ROADMAP.md)。
 
 ## 1. 接手时先确认什么
 
@@ -22,6 +22,10 @@
 | `server/repositories.ts` | mirror、worktree、同步、构建数据库映射、补丁检查 | ref、路径、安全范围与临时目录 |
 | `server/indexer.ts` | 保守 C 文本解析、候选边、上下文指纹、TODO/FIXME | 范围/失效逻辑、候选关系 |
 | `server/clangd.ts` | stdio LSP 与按需语义查询 | 定义、引用、调用层次与进程生命周期 |
+| `server/skill-registry.ts`、`server/skill-api.ts`、`skills/` | 内置方法、项目覆盖、版本及测试 | 查规则是否启用、是否覆盖内置正文。升级保留整个目录 |
+| `server/model-api.ts`、`server/distill.ts`、`server/core-knowledge.ts` | API 配置、分段缓存、复核和发布 | 区分网络错误、模型格式错误与源码证据不匹配 |
+| `server/learning.ts`、`server/answer-check.ts` | 会话候选、证据检查、确认或忽略 | 检查当前基线、自动收集、引用告警与历史处理状态 |
+| `server/query.ts`、`server/task-context.ts`、`server/mcp.ts` | 检索排序、上下文预算、Agent 工具 | 用固定快照复现召回。已确认问答还需检查时效与复核状态 |
 | `server/dsh.ts` / `server/process.ts` | ACP 协议、成功判定、超时与取消，见 server/acp.ts | dsh 版本适配；不放知识业务 |
 | `plugins/codebase/`、`server/shared-dsh.ts` | 3080 会话、工作区、预设和配置 | [安装、升级与恢复](NATIVE-DSH.md)，覆盖工作区切换和空白会话复用 |
 | `server/agent-access.ts`、`server/mcp.ts`、`src/AgentAccess.tsx` | 客户端模板、本地与远程 MCP | [配置和验收](MCP.md)，切换客户端版本后复查工具清单、快照和提案边界 |
@@ -121,6 +125,9 @@ SQLite 中 `records(kind,id,data)` 存元数据和修订，`files`、`symbols`�
 
 | 现象 | 检查和处理 |
 | --- | --- |
+| 网站问答正常，直接 API 未配置 | 核对服务用户及其 `~/.config/codebase/deepseek.json`，用网站配置状态确认。不要将密钥写入日志 |
+| 修改内置 Skill 后没有变化 | 查看项目是否有自定义正文、是否停用及本轮方法版本。已有任务保留启动版本。恢复内置前先保留需要的工程修订 |
+| 3080 有记录，学习列表为空 | 检查快照和工作区，主动扫描近期独立会话。仅使用过 get_context 且引用通过的合格回答可入选。已绑定会话、已登记测试和忽略项会被跳过 |
 | dsh 可执行但没有回答 | CLI 健康检查不等于 API 可用；在设置执行真实模型连接检查。核对服务账户、`DSH_BIN`、overlay 和该账户凭据。已验证 `0.2.2-rc.5`；升级先做协议回归。 |
 | `DeepSeek Messages transport failed` 或超时 | 查看任务错误、网络/服务商状态和运行用户凭据。失败不替换旧知识；网络恢复后手动重试，合理调整单进程超时，不把半截文本当成功。 |
 | 会话找不到或无法续聊 | 检查 dsh home、运行用户和快照绝对 cwd 是否改变。恢复原路径/原状态；无法恢复时新建对话，保留旧聊天，不直接改 session ID 绑定。 |

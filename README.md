@@ -1,36 +1,49 @@
 # Codebase · 工程知识工作台
 
-[打开交互导览](http://127.0.0.1:4310/guide.html) 或点网站侧栏「功能导览」。12 章基础流程与 [6 章工程协作](http://127.0.0.1:4310/guide.html#v2-agents)共用调度延迟诊断样例，支持手动操作、连续播放和按章节跳转。示例独立运行，不调用 dsh 或工程接口。执行 `npm run guide:export` 可生成离线单文件 `dist/guide.html`，生产构建也会自动生成。
+为长期维护大型 Git 或 Repo 工程的开发者保存可回查的工程知识。输入一个问题，找到对应版本的实现与依据。主线更新后，知道哪些结论需要重看。开发完成后，把关键决策、用例和验证结果留给下一次排查。
 
-[自动录制演示](docs/DEMO.md) 用 Playwright 在临时项目中操作真实界面。执行 `npm run demo:record` 可生成 2560×1440 视频和章节时间表，内容覆盖代码阅读、从闲聊整理知识与任务、修订计划、补丁校验及测试。
+**推荐从一条真实问题开始。** 选一个熟悉的函数，查到源码并确认版本，问清触发条件，复核后把结论存入知识库。下一次从网站、DSH Web 或外部 Agent 查询同一基线，检查回答能否复用这条结论。
 
-面向多仓工程的个人代码知识工作台。使用 **DeepSeek Harness（dsh）** 执行分析、问答和补丁建议；支持需求规划、隔离开发与交付验证。原始 Git 仓库、代码快照、AI 数据、TODO 和 diff 分离保存。
+| 你要做什么 | 从这里开始 |
+| --- | --- |
+| 在个人 Linux 主机部署 | [安装、配置、验收与回滚](docs/LINUX.md) · [备份恢复](docs/BACKUP.md) |
+| 接入真实代码 | [完整同步和关注目录](docs/REPO.md) · [独立开发路径](docs/DEV-WORKSPACE.md) · [XNU 检索样例](examples/xnu/BENCHMARK.md) |
+| 让 Agent 理解工程 | [DSH Web 共享会话](docs/NATIVE-DSH.md) · [Codex、Claude Code、OpenCode 与 dsh MCP](docs/MCP.md) |
+| 提炼与复用知识 | [执行方式和工程 Skill](docs/SKILLS.md) · [提炼工作流](docs/KNOWLEDGE-WORKFLOW.md) · [会话学习](docs/SKILLS.md#会话学习) |
+| 接手维护 | [项目目标](docs/TARGET-ARCHITECTURE.md) · [运行架构](docs/DESIGN.md#3-系统结构) · [设计约束](docs/CONSTRAINTS.md) · [演进顺序](docs/ROADMAP.md) |
 
-默认使用通用配额服务教学样例。接入真实工程请看 [Repo 接入与编译](docs/REPO.md)。
+## 快速体验
 
-[区分固定基线与独立开发目录](docs/DEV-WORKSPACE.md) · [Codex、Claude Code、OpenCode 与 dsh 的 MCP 配置](docs/MCP.md) · [安装 dsh Web 插件](docs/NATIVE-DSH.md)
-
-[检索评测](docs/BENCHMARK.md) · [XNU 任务与运行结果](examples/xnu/BENCHMARK.md)
-
-## 启动
-
-需要 Node.js 24+、Git，以及安装并配置好 API 的 `dsh`。语义导航另需 `clangd`。
+安装 Node.js 24+ 和 Git，在新目录运行以下命令。首次启动会创建本地教学工程，阅读和检索可独立使用。
 
 ```sh
+git clone https://github.com/sihuanhuan/code-know-base.git
+cd code-know-base
 npm ci
-npm run dev
-```
-
-访问 <http://127.0.0.1:4310>。知识库在 `/knowledge`，统一会话在 `/chat`。在「项目与设置」连接现有 Repo 工程、从 Manifest 新建工作区，或连接单 Git 仓库。
-
-生产构建：
-
-```sh
 npm run build
 npm start
 ```
 
-默认只监听回环地址。Linux 常驻部署见 [部署说明](docs/LINUX.md)，功能边界和后续规划见 [设计文档](docs/DESIGN.md)。
+打开 <http://127.0.0.1:4310>。开发时可用 `npm run dev`。长期使用前配置独立数据目录。生产运行依赖项目源码、配置、Skill 和 Node 依赖，不能只复制 `dist/`。
+
+- **网站问答**使用 dsh。默认隔离 ACP，共享模式复用 3080 的工程会话。
+- **文件级提炼**和可选的专题规划使用单独配置的 DeepSeek API。先确认允许外发的材料。
+- **会话学习**在本地筛选有源码引用的回答，人工确认后参与同版检索。独立 DSH Web 会话需手动扫描。
+- **开发与验证**保留独立代码目录，变更、编译和设备操作由外部工具或显式配置的适配器执行。
+
+[打开交互导览](http://127.0.0.1:4310/guide.html) 或点网站侧栏「功能导览」。12 章基础流程与 [6 章工程协作](http://127.0.0.1:4310/guide.html#v2-agents)共用调度延迟诊断样例，支持手动操作、连续播放和按章节跳转。示例独立运行，不调用 dsh 或工程接口。执行 `npm run guide:export` 可生成离线单文件 `dist/guide.html`，生产构建也会自动生成。
+
+[自动录制演示](docs/DEMO.md) 用 Playwright 在临时项目中操作真实界面。执行 `npm run demo:record` 可生成 2560×1440 视频和章节时间表，内容覆盖代码阅读、从闲聊整理知识与任务、修订计划、补丁校验及测试。
+
+## 关注区知识提炼
+
+在「项目与设置 → 关注区知识提炼」展开文件清单和 DeepSeek API 配置。默认模型为 `deepseek-flash`，密钥保存在服务进程所属用户的 `~/.config/codebase/deepseek.json`，权限为 0600。同一系统用户的服务实例共享配置，数据库备份不含密钥。只允许 DeepSeek 官方地址。新服务端能力可注入同一 `ModelApi`，通过 `client().complete` 请求 JSON，不向浏览器或 MCP 返回凭据。
+
+确认后，增量任务只发送未缓存的关注文件分段，全量任务重新发送全部关注内容。只在允许向 DeepSeek 发送对应源码的项目启用。模型请求含路径、行号、正文和待复核问答。失败可重跑，取消不会撤回已发出的请求。任务结果、提炼缓存和文章保存在网站数据库。删除 API 配置不删除这些数据。定时同步不会自动发起该外部提炼任务。
+
+文章按文件组织，服务端验证引用后统一入库。历史版本和已人工校验的文章保留。模型复核无法保证结论正确，跨文件问题可用 DSH 和 Codebase MCP 核对，见 [知识沉淀流程](docs/KNOWLEDGE-WORKFLOW.md)。
+
+Codebase 服务直接加载项目内的 [知识沉淀 Skill](skills/codebase-knowledge/SKILL.md)，无需安装 Codex。两个二级标题下的正文分别作为提炼和复核请求的系统消息。网页可查看当前规则与版本。修改仓库内受信任的规则后刷新页面，下一次任务使用新版本。仅修改复核规则时可复用提炼草稿。任务执行期间版本固定。部署时需保留该文件，不从分析目标仓库加载指令。
 
 ## 项目文档
 
@@ -54,11 +67,11 @@ npm start
 | [Linux 部署](docs/LINUX.md) | 环境、systemd 模板和访问方式 |
 | [开发与提交](CONTRIBUTING.md) | 修改入口、测试选择、提交与发布检查 |
 
-当前应用版本为 `0.1.0`；“已实现”与“规划”分开记录。目标工程和构建配置尚待确定，演进计划不代表已交付功能。
+当前应用版本为 `0.1.0`；“已实现”与“规划”分开记录。XNU 样例用于源码检索与问答评测，不能证明具体构建配置或设备行为。
 
 ## dsh 接入
 
-默认隔离模式下，网站问答、后台分析、知识提炼和补丁建议通过 dsh ACP v1 运行。兼容性测试使用 dsh 0.2.2-rc.5。服务账号需能运行 `dsh --version` 并配置模型凭据，也可设置 `DEEPSEEK_API_KEY`。默认无需启动 dsh web。
+默认隔离模式下，网站问答、后台分析、主题文章生成和补丁建议通过 dsh ACP v1 运行。兼容性测试使用 dsh 0.2.2-rc.5。服务账号需能运行 `dsh --version` 并配置模型凭据，也可设置 `DEEPSEEK_API_KEY`。默认无需启动 dsh web。
 
 要与 3080 双向续聊，在 dsh Web「插件 → 添加插件」中选择本项目的 `plugins/codebase` 目录，安装并启用「Codebase 工程助手」。网站设置 `COOLDEVICE_SHARED_DSH=1`。安装后直接运行 `dsh web` 即可。两端需指向同一数据目录，参见[插件配置与隔离边界](docs/NATIVE-DSH.md)。
 
@@ -131,10 +144,6 @@ npm run build
 ```
 
 浏览器测试使用独立测试数据，Chrome 或 Playwright Chromium 需在本机可用。核心测试包含真实 Git、真实 clangd、增量快照不变性和补丁隔离检查。
-
-2026-12-09 本机验收：类型检查、16 项核心测试、5 项浏览器测试和生产构建通过；另以独立数据目录启动生产服务，验证本地编辑器资源与跨文件切换。真实 dsh 调用已完成教学样例的 6 个函数分析、3 个带源码证据的候选 TODO、同一会话中的两版补丁修订（均通过适用性检查），以及引用固定快照源码的知识库问答。新增主题沉淀已真实生成 4 篇带精确源码证据的文章，并通过独立聊天页面完成知识问答；笔记创建、修订切换和刷新持久化有浏览器回归测试。验收环境为 macOS；真实 Linux 驱动、内核编译和硬件行为尚未验证。
-
-2026-12-10 工作台扩展验收：25 项核心测试、13 项浏览器回归、类型检查及生产构建通过；独立临时数据的生产冒烟验证了打包后的 Monaco、分类搜索、上下文会话、关联与收件箱，无浏览器运行错误。已检查 850/1100px 紧凑布局。构建仍有既有 Monaco 大 chunk 警告。本轮回归使用受控模型替身，没有额外付费调用。操作方式、恢复范围与数据兼容见 [工作台使用说明](docs/WORKSPACE.md)。
 
 ## 知识沉淀与问答
 
