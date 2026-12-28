@@ -44,9 +44,18 @@ export class Knowledge {
       b.createdAt.localeCompare(a.createdAt),
     );
   }
+  reusable(snapshot: Snapshot) {
+    const items = this.list(snapshot.repoId);
+    if (!items.some(a=>a.learning)) return items;
+    const disputed = new Set(this.store.all<import("./types.ts").KnowledgeReview>("knowledge-review")
+      .filter(r=>r.status!=="resolved").map(r=>r.seriesId));
+    const fingerprint=this.fingerprint(snapshot);
+    return items.filter(a=>!a.learning || (a.snapshotId===snapshot.id && a.status==="fresh" &&
+      a.verification==="verified" && a.contextHash===fingerprint && !disputed.has(a.seriesId)));
+  }
   retrieve(snapshot: Snapshot, question: string, limit = 8) {
     return rankArticles(
-      this.list(snapshot.repoId),
+      this.reusable(snapshot),
       snapshot,
       parseQuery(question),
       false,
@@ -248,7 +257,7 @@ export class Knowledge {
     for (const visual of visuals) {
       for (const item of visual.items) {
         const { source } = item;
-        if (input.origin === "dsh") {
+        if (input.origin !== "user") {
           const reference =
             source &&
             input.references.find(
@@ -292,11 +301,12 @@ export class Knowledge {
       summary: string;
       content: string;
       references: KnowledgeReference[];
-      origin: "dsh" | "user";
+      origin: "dsh" | "api" | "user";
       verification?: KnowledgeArticle["verification"];
       verifiedAt?: string | null;
       verificationNote?: string;
       sessionId?: string;
+      learning?: KnowledgeArticle["learning"];
       conversationSources?: KnowledgeArticle["conversationSources"];
     },
   ) {
@@ -319,6 +329,7 @@ export class Knowledge {
       ...input,
       id: id(),
       seriesId,
+      ...(previous?.learning && !input.learning ? {learning: previous.learning} : {}),
       revision: (previous?.revision ?? 0) + 1,
       repoId: snapshot.repoId,
       snapshotId: snapshot.id,
@@ -342,7 +353,7 @@ export class Knowledge {
   invalidate(snapshotId: string) {
     const snapshot = this.store.snapshot(snapshotId)!;
     for (const article of this.all(snapshot.repoId))
-      if (article.snapshotId === snapshotId && article.origin === "dsh")
+      if (article.snapshotId === snapshotId && article.origin !== "user")
         this.store.put("knowledge", { ...article, status: "stale" });
   }
 }

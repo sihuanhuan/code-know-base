@@ -22,12 +22,18 @@ type State = {
     text: string;
     key: string;
     createdAt: string;
+    completedTools?: string[];
   }[];
   truncated: boolean;
   running: boolean;
 };
 type Item = { id: string; updatedAt: number; title: string; running: boolean };
-type Result = { text: string; sessionId: string; cursor: string };
+type Result = {
+  text: string;
+  sessionId: string;
+  cursor: string;
+  completedTools?: string[];
+};
 export function workspace(data: string, repo: string, snapshot: string) {
   if (![repo, snapshot].every((s) => /^[a-zA-Z0-9_-]{1,128}$/.test(s)))
     throw Error("工程标识无效");
@@ -169,6 +175,7 @@ export async function refreshShared(
       role: m.role,
       text: m.text,
       createdAt: m.createdAt,
+      ...(m.completedTools ? { completedTools: m.completedTools } : {}),
     });
     latest.sharedCursor = m.key;
   }

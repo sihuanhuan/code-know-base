@@ -15,7 +15,7 @@ import {
   type KnowledgeVisual as Data,
 } from "../shared/knowledge-visual";
 import "./knowledge-visual.css";
-export type VisualOrigin = "dsh" | "user" | "draft";
+export type VisualOrigin = "dsh" | "api" | "user" | "draft";
 type Props = {
   origin: VisualOrigin;
   navigate?: (path: string, line: number) => void;

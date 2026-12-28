@@ -318,7 +318,7 @@ export class Workspace {
     );
     const impacts: UpdateImpact[] = this.knowledge
       .list(snapshot.repoId)
-      .filter((a) => a.snapshotId === snapshot.id && a.origin === "dsh")
+      .filter((a) => a.snapshotId === snapshot.id && a.origin !== "user")
       .map((a) => ({
         target: { kind: "article", articleId: a.id },
         title: a.title,
@@ -768,7 +768,8 @@ export class Workspace {
     const articles = this.knowledge
       .list(repoId)
       .filter((a) => a.snapshotId === snapshot?.id);
-    const notes = articles.filter((a) => a.topic === "note").length;
+    const notes = articles.filter((a) => a.topic === "note" && a.origin !== "api").length;
+    const extracted = articles.filter((a) => a.origin === "api").length;
     const topics = new Set(
       articles.filter((a) => a.topic !== "note").map((a) => a.topic),
     );
@@ -843,7 +844,7 @@ export class Workspace {
             : articles.length
               ? "partial"
               : "pending",
-        detail: `${topics.size}/${knowledgeTopics.length} 篇主题文章 · ${notes} 篇笔记 · ${stale} 篇待更新`,
+        detail: `${topics.size}/${knowledgeTopics.length} 篇主题文章${extracted ? " · "+extracted+" 篇关注区提炼" : ""} · ${notes} 篇笔记 · ${stale} 篇待更新`,
         action: articles.length ? "打开知识库" : "沉淀主题知识",
       },
     ];

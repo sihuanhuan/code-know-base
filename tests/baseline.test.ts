@@ -116,6 +116,7 @@ test("stdio MCP client reads only the selected project's indexed baseline", asyn
         "calls",
         "check_freshness",
         "get_context",
+        "get_skill",
         "read_knowledge",
         "read_source",
         "search",
@@ -185,6 +186,19 @@ test("stdio MCP client reads only the selected project's indexed baseline", asyn
         (await client.callTool({ name, arguments: args })).isError,
         true,
       );
+    const page = await call("read_source", { snapshotId, path, count: 260 });
+    assert.equal(page.requestedLines, 260);
+    assert.ok(page.returnedLines <= 200);
+    const merged = await call("read_source", {
+      snapshotId,
+      path,
+      ranges: [
+        { line: 2, count: 2 },
+        { line: 1, count: 2 },
+      ],
+    });
+    assert.equal(merged.ranges.length, 1);
+    assert.equal(merged.ranges[0].citation, path + "#L1-L3");
     const results = await call("search", { snapshotId, query: "quota" });
     const symbol = results.symbols.items.find(
       (s: { title: string }) => s.title === "quota_state_to_bytes",
@@ -200,6 +214,11 @@ test("stdio MCP client reads only the selected project's indexed baseline", asyn
       articleId: results.knowledge.items[0].articleId,
     });
     assert.equal(doc.content, "quota test");
+    assert.equal(doc.articleHref, results.knowledge.items[0].articleHref);
+    assert.equal(
+      new URL(doc.articleHref, "http://localhost").searchParams.get("article"),
+      doc.articleId,
+    );
     assert.ok(!("sessionId" in doc));
     assert.equal(
       (await call("read_source", { snapshotId, path, count: 1 })).lines[0],

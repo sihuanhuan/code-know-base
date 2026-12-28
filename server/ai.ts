@@ -1,3 +1,5 @@
+import { learnAfterChat } from "./learning.ts";
+import {policy,resolveProfile,requiredSkill} from "./skill-registry.ts";
 import { withDevelopmentSource } from "./development-source.ts";
 import {
   workContext,
@@ -599,6 +601,7 @@ export class Ai {
       candidateBudget -= a.content.length;
       return true;
     });
+    const mergeSkill=requiredSkill(this.store,snapshot.repoId,"knowledge-merge");
     this.reserve();
     const job = this.jobs.start(
       snapshot.repoId,
@@ -609,6 +612,7 @@ export class Ai {
           log(
             `核对 ${selected.length} 条消息，匹配 ${candidates.length} 篇已有知识；不会直接保存为正式文章`,
           );
+          log("Skill · "+mergeSkill.id+" · "+mergeSkill.version.slice(0,12));
           const material = await this.selectedMaterial(
             snapshot.id,
             selected,
@@ -624,6 +628,7 @@ export class Ai {
             },
             prompt:
               this.system(snapshot) +
+              "\n"+policy(mergeSkill)+
               '\n任务是知识聚合，不是复制聊天记录。提炼可复用结论、约束、设计理由和未决问题；从提供的候选中选择最相关的一篇进行去重合并，返回完整替代正文，保留既有的重要内容和引用。只有候选均不相关时才创建独立知识。如果对话没有新增结论，返回目标原文和空 changes 数组，在 rationale 说明已有知识已覆盖，不要为归档而制造重复内容。不得把讨论中的建议、猜测或模型回答直接升级为已验证事实。矛盾必须显式列在 conflicts 和正文待核对部分，不能悄悄覆盖。忽略闲聊、重复说明与过程记录，不要包含整段对话或未经执行的 diff。新增源码事实需精确引用当前快照并给出 references（path,line,evidence，源码逐字复制，至少8字符）；无源码证据的结论标为讨论结论/待验证。只返回 JSON：{"targetArticleId":"候选id或null","title":"合并后标题","summary":"摘要","content":"完整Markdown正文","rationale":"选择合并/新建的理由","changes":["新增/去重/修正项"],"conflicts":["待人工核对的矛盾"],"references":[{"path":"...","line":1,"evidence":"..."}]}。\n' +
               `目标约束：${explicit ? "必须合并到 " + explicit.id : input.target === "new" ? "用户指定新建独立知识，targetArticleId 必须为 null" : "优先合并相关候选，避免重复文章"}。\n` +
               `来源对话（${selected.length}条消息）：${JSON.stringify(material)}\n完整候选知识：${JSON.stringify(candidates)}\n源码和知识上下文：${this.context(snapshot, { question, focus: input.messageIds?.length ? selected.flatMap((m) => m.context ?? []).slice(0, 6) : conversation.context }, true)}`,
@@ -1059,6 +1064,13 @@ export class Ai {
           excerpt: data.slice(0, 500),
         });
       }
+      if(!work&&!input.patch){
+        const skill=resolveProfile(this.store,snapshot.repoId,input.text);
+        if(skill){
+          rules.push(policy(skill));
+          trace.notice+=" Skill · "+skill.title+" · "+skill.version.slice(0,12);
+        }
+      }
       const instructions = [...rules, ...records].join("\n");
       if (Buffer.byteLength(instructions) > 32768)
         throw new Error("工程会话上下文超过 32 KiB，请减少选取的讨论或附件。");
@@ -1325,6 +1337,7 @@ export class Ai {
             current.messages.push({
               id: replyId,
               role: "assistant",
+              ...(result.completedTools ? { completedTools: result.completedTools } : {}),
               text: work
                 ? capture(this.store, current, work, result.text, replyId)
                 : result.text,
@@ -1332,6 +1345,8 @@ export class Ai {
               jobId: _job.id,
             });
             this.store.put("conversation", current);
+            if (!work && !input.patch && !input.background && !input.workflowName && !input.workflowSteps)
+              learnAfterChat(this.store,snapshot,input.text,result,{kind:"conversation",chat:current.id,turn:replyId});
             if (input.patch && todo) {
               const diff = extractDiff(result.text);
               if (!diff)

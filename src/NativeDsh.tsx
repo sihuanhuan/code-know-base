@@ -1,3 +1,4 @@
+import { citationResolver, type CitationReport } from "./AnswerCheck";
 import {
   SharedDirectory,
   useSharedRefresh,
@@ -25,9 +26,23 @@ type Item = {
   target: Target;
   running: boolean;
 };
-type Message = { key?: string; role: "user" | "assistant"; text: string };
+type Message = {
+  method?: {
+    title: string;
+    version: string;
+    questions: string[];
+    planVersion?: string;
+  };
+  completedTools?: string[];
+  audit?: CitationReport;
+  key?: string;
+  role: "user" | "assistant";
+  text: string;
+};
 type History = { messages: Message[]; truncated: boolean };
 type List = {
+  skills?: { id: string; title: string }[];
+  planning?: { version: string; model: string };
   shared?: SharedWorkspace;
   total: number;
   items: Item[];
@@ -36,6 +51,7 @@ type List = {
 };
 const phases: Record<string, string> = {
   connecting: "连接 dsh",
+  planning: "正在规划研究问题",
   step_start: "等待模型",
   tool_failed: "工具执行失败",
   tool_done: "查询完成",
@@ -62,6 +78,7 @@ function SessionPanel({ repoId, snapshotId, selectedId, onAll }: Props) {
     development: false,
   });
   const [thread, setThread] = useState("");
+  const [skill, setSkill] = useState("");
   const [target, setTarget] = useState<Target>("analysis");
   const [draft, setDraft] = useState("");
   const [phase, setPhase] = useState("");
@@ -207,6 +224,17 @@ function SessionPanel({ repoId, snapshotId, selectedId, onAll }: Props) {
       selected?.running
     )
       return;
+    const mixed = target === "analysis" && skill === "mixed";
+    if (
+      mixed &&
+      (!list.planning ||
+        !confirm(
+          "仅将本次问题及规划规则发给 " +
+            list.planning.model +
+            "，随后由 DSH 查询工程。继续吗？",
+        ))
+    )
+      return;
     const controller = new AbortController();
     request.current = controller;
     setError("");
@@ -227,6 +255,12 @@ function SessionPanel({ repoId, snapshotId, selectedId, onAll }: Props) {
         body: JSON.stringify({
           sessionId: thread || undefined,
           target,
+          skill: mixed
+            ? "architecture-research"
+            : target === "analysis" && skill
+              ? skill
+              : undefined,
+          planning: mixed ? list.planning : undefined,
           prompt,
         }),
         headers: { "Content-Type": "application/json" },
@@ -250,6 +284,8 @@ function SessionPanel({ repoId, snapshotId, selectedId, onAll }: Props) {
             session = e.sessionId;
             setThread(session);
           }
+          if (e.type === "plan")
+            setPhase("已生成 " + e.questions.length + " 个核查问题，等待 DSH");
           if (e.type === "status") setPhase(phases[e.phase] ?? "运行中");
           if (e.type === "tool_call") setPhase("查询 · " + e.tool);
           if (e.type === "text") {
@@ -406,6 +442,25 @@ function SessionPanel({ repoId, snapshotId, selectedId, onAll }: Props) {
           )}
           <code>{list.commit.slice(0, 12)}</code>
           <span>只读 MCP</span>
+          {target === "analysis" && (
+            <select
+              aria-label="分析 Skill"
+              value={skill}
+              onChange={(e) => setSkill(e.target.value)}
+              disabled={busy || loading}
+            >
+              <option value="">自动选择 Skill</option>
+              {list.skills?.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.title}
+                </option>
+              ))}
+              {list.planning &&
+                list.skills?.some((x) => x.id === "architecture-research") && (
+                  <option value="mixed">API 规划 → DSH 研究</option>
+                )}
+            </select>
+          )}
           <select
             aria-label="原生会话工作区"
             value={target}
@@ -462,7 +517,35 @@ function SessionPanel({ repoId, snapshotId, selectedId, onAll }: Props) {
                 {m.role === "user" ? "你" : "dsh"}
               </small>
               {m.role === "assistant" ? (
-                <Md text={m.text} />
+                <>
+                  {m.method && (
+                    <details className="ndsh-method">
+                      <summary>
+                        {m.method.title} · {m.method.version.slice(0, 10)}
+                        {m.method.planVersion ? " · API 规划 → DSH" : ""}
+                      </summary>
+                      {m.method.questions.map((q) => (
+                        <div key={q}>{q}</div>
+                      ))}
+                      {m.completedTools?.length ? (
+                        <div>已调用 · {m.completedTools.join("、")}</div>
+                      ) : null}
+                    </details>
+                  )}
+                  <Md
+                    text={m.text}
+                    checkCodeLink={
+                      target === "analysis"
+                        ? citationResolver({ repoId, snapshotId }, m.audit)
+                        : undefined
+                    }
+                  />
+                  {m.audit?.warnings.map((w) => (
+                    <div className="invalid-answer-link" key={w}>
+                      {w}
+                    </div>
+                  ))}
+                </>
               ) : (
                 <div>{m.text}</div>
               )}

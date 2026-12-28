@@ -1,11 +1,18 @@
 import { articleLinks } from "./context.ts";
 import { Knowledge } from "./knowledge.ts";
-import { parseQuery, rankArticles, articleHit, type Query } from "./query.ts";
+import {
+  matchingFacts,
+  parseQuery,
+  rankArticles,
+  articleHit,
+  type Query,
+} from "./query.ts";
 import { inScope } from "./repositories.ts";
 import type { Store } from "./store.ts";
 import type { CodeSymbol, Snapshot } from "./types.ts";
 
 interface Options {
+  forContext?: boolean;
   query: string;
   kind?: "knowledge" | "symbols" | "code" | "files" | "all";
   prefix?: string;
@@ -36,18 +43,57 @@ function rankedCode(
     for (const hit of store.search(snapshot.id, q.needle, prefix, limit))
       add({ ...hit, reason: "问题原文命中源码" }, 10000);
   }
-  const aliases = [...new Set(q.aliases)].slice(0, 3);
+  const aliases = [...new Set(q.aliases)].slice(0, 8);
+  // Co-occurrence outranks generic mentions. Retain one lead per term
+  // for multi-symbol queries whose definitions live on different lines.
+  const explicit = aliases.filter((t) => q.identifiers.includes(t));
   for (const term of aliases) {
-    for (const hit of store.search(
+    const hits = store.search(
       snapshot.id,
       term,
       prefix,
-      Math.max(limit, 24),
-    ))
+      term.startsWith("#") ? 256 : Math.max(limit, 32),
+    );
+    for (const [i, hit] of hits.entries()) {
+      const lower = hit.text.toLowerCase();
+      const matched = explicit.filter((t) => lower.includes(t));
+      const joint = matched.length > 1 ? 6500 + matched.length * 200 : 0;
+      const lead = explicit.includes(term)
+        ? i === 0
+          ? 5500
+          : 120
+        : i === 0
+          ? 8
+          : 0;
+      const declaration =
+        /定义|声明|宏|常量|枚举|标志|define|declaration/.test(q.needle) &&
+        /^\s*(#\s*define|typedef|enum|struct|const)\b/.test(lower);
+      const booleanFlag =
+        declaration &&
+        /标志|是否|布尔|boolean/.test(q.needle) &&
+        /(?:Is|Has|Can|Enable)[A-Z]|(?:^|_)(?:is|has|can|enable)_/.test(
+          hit.text,
+        );
+      const directive = matched.some(
+        (t) => t.startsWith("#") && lower.startsWith(t),
+      )
+        ? 400
+        : 0;
       add(
-        { ...hit, reason: `工程词汇匹配：${term}` },
-        q.score(hit.text.toLowerCase()),
+        {
+          ...hit,
+          reason:
+            matched.length > 1
+              ? "同一行匹配：" + matched.join(" ")
+              : "工程词汇匹配：" + term,
+        },
+        Math.max(joint, lead) +
+          directive +
+          q.score(lower) +
+          (declaration ? 200 : 0) +
+          (booleanFlag ? 50 : 0),
       );
+    }
   }
   // Use the indexed file, never a quoted evidence string from the article.
   const cache = new Map<string, string[]>();
@@ -59,7 +105,18 @@ function rankedCode(
     const text = cache.get(path)?.[line - 1]?.trim().slice(0, 240);
     if (text) add({ path, line, text, reason }, score);
   }
+  const directives = explicit.filter((t) => t.startsWith("#"));
   return [...rows.values()]
+    .filter(
+      ({ hit }) =>
+        !directives.length ||
+        directives.includes(
+          hit.text
+            .toLowerCase()
+            .match(/^#\s*\w+/)?.[0]
+            .replace(/\s/g, "") ?? "",
+        ),
+    )
     .sort((a, b) => b.score - a.score)
     .slice(0, limit)
     .map((r) => r.hit);
@@ -78,14 +135,19 @@ export function searchSnapshot(
   const articles =
     q.needle && (want("knowledge") || expand)
       ? rankArticles(
-          new Knowledge(store).list(snapshot.repoId),
+          options.forContext ? new Knowledge(store).reusable(snapshot) : new Knowledge(store).list(snapshot.repoId),
           snapshot,
           q,
           history,
         )
       : [];
   // A pasted document title in the knowledge filter is a direct navigation request.
-  const exactTitles=kind==="knowledge" ? articles.filter(({article})=>article.title.toLowerCase()===q.needle):[];
+  const exactTitles =
+    kind === "knowledge"
+      ? articles.filter(
+          ({ article }) => article.title.toLowerCase() === q.needle,
+        )
+      : [];
   const knowledge = (exactTitles.length ? exactTitles : articles)
     .slice(0, limit)
     .map(({ article }) => articleHit(article, q));
@@ -95,14 +157,27 @@ export function searchSnapshot(
     for (const { article } of articles
       .filter((r) => r.article.snapshotId === snapshot.id)
       .slice(0, 4)) {
-      for (const ref of articleLinks(article)) {
+      const facts = matchingFacts(article, q);
+      const links = facts.length
+        ? facts
+            .map((f) => ({
+              snapshotId: article.snapshotId,
+              path: article.references[0]?.path,
+              line: f.line,
+              endLine: f.line,
+            }))
+            .filter((r) => r.path)
+        : articleLinks(article);
+      for (const ref of links.slice(0, Math.max(0, 12 - refs.length))) {
         if (ref.snapshotId === snapshot.id && within(ref.path)) refs.push(ref);
         if (refs.length >= 12) break;
       }
       const text = [
         article.title,
         article.summary,
-        ...article.content.split("\n"),
+        ...(facts.length
+          ? facts.map((f) => f.text)
+          : article.content.split("\n")),
       ];
       for (const line of text) {
         if (!q.score(line.toLowerCase())) continue;
@@ -115,7 +190,7 @@ export function searchSnapshot(
     q.needle && (want("symbols") || expand)
       ? (options.symbols ?? store.symbols(snapshot.id))
       : [];
-  const ranked = candidates
+  const scored = candidates
     .filter((s) => within(s.path))
     .map((s) => {
       const name = s.name.toLowerCase();
@@ -123,6 +198,7 @@ export function searchSnapshot(
         (r) => r.path === s.path && r.line >= s.line && r.line <= s.endLine,
       );
       const score =
+        (q.expand && q.identifiers.includes(name) ? 500 : 0) +
         q.score(name) * 3 +
         q.score(s.signature.toLowerCase()) +
         (expand
@@ -138,8 +214,21 @@ export function searchSnapshot(
       return { s, score, reason };
     })
     .filter((r) => r.score > 0)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, limit);
+    .sort((a, b) => b.score - a.score);
+  // Keep the best result, then make room for explicit concepts before near duplicates.
+  const leaders = q.expand
+    ? q.aliases.slice(0, 8).flatMap((term) => {
+        const hit = scored.find(({ s }) => s.name.toLowerCase().includes(term));
+        return hit ? [hit] : [];
+      })
+    : [];
+  const ranked =
+    scored.length && leaders.length
+      ? [...new Set([scored[0], ...leaders, ...scored.slice(0, limit)])].slice(
+          0,
+          limit,
+        )
+      : scored.slice(0, limit);
   const symbols = ranked.map(({ s, reason }) => ({
     kind: "symbols",
     symbolId: s.id,
@@ -152,14 +241,12 @@ export function searchSnapshot(
     ...(expand ? { reason } : {}),
   }));
   const hints = [
-    ...ranked
-      .slice(0, 8)
-      .map(({ s, score, reason }) => ({
-        path: s.path,
-        line: s.line,
-        score,
-        reason,
-      })),
+    ...ranked.slice(0, 8).map(({ s, score, reason }) => ({
+      path: s.path,
+      line: s.line,
+      score,
+      reason,
+    })),
     ...refs
       .slice(0, 8)
       .map((r) => ({ ...r, score: 32, reason: "同版知识引用的源码行" })),

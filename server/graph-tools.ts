@@ -1,3 +1,4 @@
+import { buildEvidence } from "./conditions.ts";
 import {
   boundImpact,
   dependentFiles,
@@ -15,7 +16,7 @@ import type {
   TestRun,
   Verdict,
 } from "../shared/testing.ts";
-import { parseDeclarations } from "../src/parseDeclarations.ts";
+import { declarationsFor } from "./declaration-index.ts";
 import { changedFiles } from "./compare.ts";
 import { articleLinks } from "./context.ts";
 import { maskC } from "./indexer.ts";
@@ -38,10 +39,7 @@ const pathInput = z
       return false;
     }
   }, "请提供索引内相对路径");
-const common = {
-  snapshotId: key,
-  limit: z.number().int().min(1).max(20).default(8),
-};
+
 const queryInput = z.string().trim().min(1).max(256).optional();
 const annotations = {
   readOnlyHint: true,
@@ -265,17 +263,17 @@ class Graph {
     const bodies = new Map<string, string[]>();
     let bytes = 0;
     for (const path of native) {
-      if (bodies.size >= 64 || bytes >= 1024 * 1024) break;
+      if (bodies.size >= 64 || bytes >= 2 * 1024 * 1024) break;
       const file = this.store.file(this.snap.id, path)!;
       const size = Buffer.byteLength(file.content);
-      if (size + bytes > 1024 * 1024) break;
+      if (size + bytes > 2 * 1024 * 1024) break;
       bytes += size;
       const lines = maskC(file.content).split("\n");
       bodies.set(path, lines);
       for (const directive of includes(path, file.content, lines))
         directives.push(directive);
-      const parsed = parseDeclarations(file.content);
-      for (const d of parsed.items) {
+      const items = declarationsFor(this.store,this.snap.id,path,file.content);
+      for (const d of items) {
         if (d.scope === "局部") continue;
         const kind =
           d.kind === "variable" && /\(\s*\*\s*\w+\s*\)\s*\(/.test(d.signature)
@@ -357,6 +355,15 @@ class Graph {
     );
     return {
       ...this.basis,
+      buildConditions: buildEvidence(
+        [s],
+        [...this.byId.values()],
+        s.name
+          .toLowerCase()
+          .split("_")
+          .filter((t) => t.length >= 3),
+        (p) => this.store.file(this.snap.id, p)?.content ?? "",
+      ),
       symbol: {
         ...location(s),
         hash: s.hash,
@@ -503,7 +510,14 @@ export function registerGraphTools(
   store: Store,
   snapshot: (id: string) => Snapshot,
   reply: (data: object) => { content: { type: "text"; text: string }[] },
+  fixedSnapshotId?: string,
 ) {
+  const common = {
+    snapshotId: fixedSnapshotId
+      ? key.default(fixedSnapshotId).describe("已经固定的快照，请省略此参数")
+      : key,
+    limit: z.number().int().min(1).max(20).default(8),
+  };
   const graph = (id: string, limit: number) =>
     new Graph(store, snapshot(id), limit);
   server.registerTool(

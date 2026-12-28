@@ -19,6 +19,30 @@ const labels = {
   duplicate: "引用参数重复",
 };
 
+export type CitationReport = Pick<Answer, "citations" | "omitted" | "warnings">;
+export function citationResolver(
+  conversation: Pick<Conversation, "repoId" | "snapshotId">,
+  report?: CitationReport,
+) {
+  const rows = report?.citations ?? [];
+  return (url: string) => {
+    // Markdown rendering may percent-encode non-ASCII paths. Match the decoded query.
+    const params = new URL(url, location.origin).searchParams;
+    const row = rows.find(
+      (r) =>
+        new URL(r.url, location.origin).searchParams.toString() ===
+        params.toString(),
+    );
+    if (!row || row.state !== "valid")
+      return {
+        reason: row ? labels[row.state] : report ? "超出核对范围" : "尚未核对",
+      };
+    params.set("snapshot", conversation.snapshotId);
+    params.set("repo", conversation.repoId);
+    return { href: "/code?" + params };
+  };
+}
+
 function route(c: Conversation) {
   return `/repos/${c.repoId}/conversations/${c.id}/answers`;
 }
@@ -87,22 +111,7 @@ export default function CheckedAnswer({
   const rows = report?.citations ?? [];
   const invalid = rows.filter((r) => r.state !== "valid").length;
   const corrections = report?.corrections ?? [];
-  const checkCodeLink = (url: string) => {
-    // Markdown rendering may percent-encode non-ASCII paths. Match the decoded query.
-    const params = new URL(url, location.origin).searchParams;
-    const row = rows.find(
-      (r) =>
-        new URL(r.url, location.origin).searchParams.toString() ===
-        params.toString(),
-    );
-    if (!row || row.state !== "valid")
-      return {
-        reason: row ? labels[row.state] : report ? "超出核对范围" : "尚未核对",
-      };
-    params.set("snapshot", conversation.snapshotId);
-    params.set("repo", conversation.repoId);
-    return { href: "/code?" + params };
-  };
+  const checkCodeLink = citationResolver(conversation, report);
   const save = async () => {
     if (!draft.trim() || saving) return;
     setFailure("");
@@ -124,6 +133,11 @@ export default function CheckedAnswer({
   return (
     <>
       <Md text={text} navigate={onNavigate} checkCodeLink={checkCodeLink} />
+      {report?.warnings?.map((w) => (
+        <div className="invalid-answer-link" key={w}>
+          {w}
+        </div>
+      ))}
       <div className="answer-check">
         <div className="answer-check-head">
           <details ref={details}>

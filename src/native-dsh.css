@@ -187,3 +187,6 @@
   align-items: center;
   gap: 4px;
 }
+
+.ndsh-method {color:#556987;font-size:12px;margin:6px 0 12px;line-height:1.85}
+.ndsh-method summary {cursor:pointer;color:#376096}

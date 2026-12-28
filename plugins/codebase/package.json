@@ -15,6 +15,7 @@
   },
   "files": [
     "*.mjs",
+    "reading-policy.json",
     "client.js",
     "icon.svg",
     "locale/*.json",

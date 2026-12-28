@@ -1,3 +1,4 @@
+import {codeLink} from "../shared/code-link";
 import { createContext, useContext } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -81,6 +82,7 @@ const components: Components = {
           onSide={() => openInteractive?.(interactiveItem)}
         />
       );
+    if (checkCodeLink && href) href = codeLink(href) ?? href;
     if (href?.startsWith("/code?")) {
       const checked = checkCodeLink?.(href);
       if (checked && "reason" in checked)

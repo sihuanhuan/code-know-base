@@ -1,3 +1,5 @@
+import SkillCenter from "./SkillCenter";
+import { ModelSettings } from "./ModelSettings";
 import { useSharedConversation } from "./SharedDsh";
 import { Fragment, useLayoutEffect } from "react";
 import {
@@ -148,6 +150,7 @@ const CodeView = lazy(() => import("./CodeView"));
 const TestWorkspace = lazy(() => import("./TestWorkspace"));
 const DevelopmentView = lazy(() => import("./DevelopmentView"));
 type Page =
+  | "skills"
   | "plugins"
   | "agents"
   | "records"
@@ -165,6 +168,7 @@ type Page =
   | "activity"
   | "settings";
 const pageRoutes: Record<Page, string> = {
+  skills: "/skills",
   plugins: "/plugins",
   agents: "/agents",
   proposals: "/proposals",
@@ -386,7 +390,7 @@ export default function App() {
       location.pathname === "/" &&
       !location.search &&
       typeof last === "string" &&
-      /^\/(code|knowledge|chat|search|agents|proposals|records|automation|sessions|todos|development|testing|inbox|activity|settings)(\?|$)/.test(
+      /^\/(code|knowledge|chat|search|agents|skills|plugins|proposals|records|automation|sessions|todos|development|testing|inbox|activity|settings)(\?|$)/.test(
         last,
       )
     )
@@ -1468,6 +1472,7 @@ export default function App() {
           <h1 className="topbar-title">
             {
               {
+                skills: "工程 Skill",
                 plugins: "Codebase 插件",
                 agents: "Agent 与 MCP",
                 proposals: "提案审核",
@@ -1669,14 +1674,14 @@ export default function App() {
                 className={
                   page === key ||
                   (page === "native" && key === "chat") ||
-                  ((page === "proposals" || page==="plugins") && key === "agents")
+                  ((page === "proposals" || page==="plugins" || page==="skills") && key === "agents")
                     ? "selected"
                     : ""
                 }
                 aria-current={
                   page === key ||
                   (page === "native" && key === "chat") ||
-                  ((page === "proposals" || page==="plugins") && key === "agents")
+                  ((page === "proposals" || page==="plugins" || page==="skills") && key === "agents")
                     ? "page"
                     : undefined
                 }
@@ -1897,7 +1902,7 @@ export default function App() {
                 </div>
               </div>
             )}
-            {(page === "agents" || page === "proposals" || page==="plugins") && (
+            {(page === "agents" || page === "proposals" || page==="plugins" || page==="skills") && (
               <div className="ax-page">
                 <div className="ax-tabs">
                   <button
@@ -1912,9 +1917,10 @@ export default function App() {
                   >
                     提案审核
                   </button>
+                  <button aria-pressed={page==="skills"} onClick={()=>setPage("skills")}>工程 Skill</button>
                   <button aria-pressed={page==="plugins"} onClick={()=>setPage("plugins")}>dsh 插件</button>
                 </div>
-                {page==="plugins"?<PluginSettings key={snapshot.id} repo={repo.id} snapshot={snapshot.id}/>:page === "agents" ? (
+                {page==="skills"?<SkillCenter key={snapshot.id} repo={repo.id} snapshot={snapshot.id}/>:page==="plugins"?<PluginSettings key={snapshot.id} repo={repo.id} snapshot={snapshot.id}/>:page === "agents" ? (
                   <AgentAccess
                     key={snapshot.id}
                     repoId={repo.id}
@@ -3361,6 +3367,7 @@ export default function App() {
                     </section>
                   </div>
                   <div className="settings-group">
+                    <ModelSettings key={snapshotId} snapshotId={snapshotId} open={()=>setPage("overview")} start={async(path,body)=>{await startJob(path,body as object);setPage("activity")}}/>
                     <section className="card">
                       <div className="card-title">
                         <FlowIcon size={17} />

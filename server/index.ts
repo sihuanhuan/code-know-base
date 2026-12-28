@@ -1,3 +1,7 @@
+import { learningRoutes } from "./learning.ts";
+import {skillRoutes} from "./skill-api.ts";
+import { ModelApi, modelRoutes } from "./model-api.ts";
+import { coreRoutes } from "./core-knowledge.ts";
 import {refreshShared} from "./shared-dsh.ts";
 import { registerEngineeringRecords } from "./engineering-records.ts";
 import { registerNativeDsh } from "./native-dsh.ts";
@@ -57,7 +61,7 @@ import type {
 
 export async function createApplication(
   data: string,
-  options: { seed?: boolean; token?: string } = {},
+  options: { seed?: boolean; token?: string; modelApi?: ModelApi } = {},
 ) {
   await mkdir(data, { recursive: true });
   data = await realpath(data);
@@ -140,6 +144,11 @@ export async function createApplication(
     }
   };
   const workspace = new Workspace(store, ai.knowledge);
+  const modelApi = options.modelApi ?? new ModelApi();
+  modelRoutes(app, modelApi);
+  skillRoutes(app,store,jobs,modelApi,data,getSnapshot);
+  learningRoutes(app,store,data,getSnapshot);
+  coreRoutes(app, store, jobs, modelApi, getSnapshot);
   workspaceRoutes(app, store, workspace, ai, repos);
   registerCompare(app, store);
   registerEvidence(app, store);
@@ -153,7 +162,7 @@ export async function createApplication(
   );
   registerProposalRoutes(app, store);
   registerEngineeringRecords(app, store);
-  const closeNative = registerNativeDsh(app, store, repos);
+  const closeNative = registerNativeDsh(app, store, repos, modelApi);
   registerModuleKnowledge(app, store, repos, ai, jobs);
   registerAnswerCheck(app, store);
   registerLibrary(app, store);
@@ -720,10 +729,10 @@ export async function createApplication(
       content: input.content,
       references: existing?.references ?? [],
       origin: existing?.origin ?? "user",
-      verification: existing?.origin === "dsh" ? "partial" : "verified",
-      verifiedAt: existing?.origin === "dsh" ? now() : existing?.verifiedAt,
+      verification: existing && existing.origin !== "user" ? "partial" : "verified",
+      verifiedAt: existing && existing.origin !== "user" ? now() : existing?.verifiedAt,
       verificationNote:
-        existing?.origin === "dsh"
+        existing && existing.origin !== "user"
           ? "用户编辑后自动标记为部分人工校验"
           : existing?.verificationNote,
       sessionId: existing?.sessionId ?? undefined,
@@ -1032,7 +1041,7 @@ export async function createApplication(
   app.use((err: Error, _req: Request, res: Response, _next: NextFunction) =>
     res.status(err instanceof ZodError ? 400 : 409).json({
       error:
-        err instanceof ZodError
+        err instanceof SyntaxError ? "请求格式无效" : err instanceof ZodError
           ? err.issues
               .map((i) => `${i.path.join(".")}: ${i.message}`)
               .join("; ")

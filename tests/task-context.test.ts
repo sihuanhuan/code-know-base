@@ -142,3 +142,41 @@ test("task context reports missing sources and caps serialized mixed-language ou
   ]);
   assert.equal(empty.truncated, false);
 });
+
+test("context distinguishes project revision, indexed evidence, and test documentation", (t) => {
+  const { store, snapshot } = setup(t);
+  snapshot.repoSync = {
+    root: "/private",
+    count: 1,
+    digest: "digest",
+    syncedAt: "now",
+    projects: [
+      {
+        name: "example",
+        path: "src",
+        commit: "subsha",
+        directories: ["thermal.c"],
+      },
+    ],
+  };
+  const path = "src/tests/thermal/README.md";
+  store.db
+    .prepare("INSERT INTO files VALUES(?,?,?,?)")
+    .run("s", path, "testing", "hash");
+  const result = getContext(store, snapshot, {
+    query: "example 温控",
+    level: "standard",
+    maxTokens: 4000,
+  });
+  assert.equal(result.coverage.indexedFiles, 2);
+  assert.equal(result.coverage.versionKind, "scope-digest");
+  assert.deepEqual(result.coverage.projects, [
+    { path: "src", commit: "subsha" },
+  ]);
+  assert.deepEqual(result.coverage.testDocs, [path]);
+  assert.equal(result.knowledge[0].articleId, "doc");
+  assert.match(result.evidence[0].source, /power \/ 2/);
+  assert.equal(result.evidence[0].citation, "src/thermal.c#L1-L3");
+  assert.doesNotMatch(JSON.stringify(result), /private|excluded/);
+  assert.ok(result.estimatedTokens <= 4000);
+});

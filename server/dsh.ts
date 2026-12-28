@@ -58,7 +58,7 @@ export class Dsh {
     sessionId?: string | null;
     signal?: AbortSignal;
     onEvent: (event: DshEvent) => void;
-  }): Promise<{ text: string; sessionId: string; cursor?: string }> {
+  }): Promise<{ text: string; sessionId: string; cursor?: string; completedTools?:string[] }> {
     if (!this.data) throw new Error("缺少 dsh 会话存储目录");
     const repoId =
       options.repoId ??

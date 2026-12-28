@@ -1,6 +1,7 @@
+import { buildEvidence } from "./conditions.ts";
 import { callGraphData } from "../shared/callGraphData.ts";
 import type { TestCase } from "../shared/testing.ts";
-import { parseQuery } from "./query.ts";
+import { articleHref, parseQuery, matchingFacts } from "./query.ts";
 import { inScope } from "./repositories.ts";
 import { searchSnapshot } from "./search.ts";
 import type { Store } from "./store.ts";
@@ -58,37 +59,42 @@ export function getContext(store: Store, snapshot: Snapshot, input: Request) {
   );
   const symbols = store.symbols(snapshotId).filter((s) => paths.has(s.path));
   const byId = new Map(symbols.map((s) => [s.id, s]));
-  const parsed = parseQuery(query);
-  // Preserve exact identifiers in natural-language requests in either language.
+  // A project name in a question should not pull every article in that project.
+  const projectNames = new Set(
+    snapshot.repoSync?.projects.map((p) => p.name.toLowerCase()),
+  );
+  const term =
+    query
+      .replace(/[a-zA-Z_][\w-]*/g, (word) =>
+        projectNames.has(word.toLowerCase()) ? " " : word,
+      )
+      .trim() || query;
+  const parsed = parseQuery(term);
   const identifiers = new Set(parsed.identifiers.slice(0, 12));
   const exact = symbols.find((s) => identifiers.has(s.name.toLowerCase()));
-  // Literal English prose rarely matches a full signature. Prefer its most specific
-  // identifier when the shared query parser does not expand the question.
-  const termsByLength = [...identifiers]
-    .filter(
-      (t) =>
-        !/^(?:what|where|which|when|how|can|with|does|explain|show|function|code|please|change|from|this|the|and|for|why|are)$/.test(
-          t,
-        ),
-    )
-    .sort((a, b) => b.length - a.length);
-  const term =
-    !parsed.expand && /\s/.test(query)
-      ? (exact?.name ??
-        termsByLength.find((t) =>
-          symbols.some((s) => s.name.toLowerCase().includes(t)),
-        ) ??
-        query)
-      : query;
   const hits = searchSnapshot(
     store,
     { ...snapshot, files: [...paths] },
     {
+      forContext: true,
       query: term,
       symbols,
       limit: limit + 1,
     },
   );
+  const files = new Map<string, string[]>();
+  function lines(path: string) {
+    if (!files.has(path))
+      files.set(
+        path,
+        store.file(snapshotId, path)?.content.replace(/\n$/, "").split("\n") ??
+          [],
+      );
+    return files.get(path)!;
+  }
+  function validLine(path: string, line: number) {
+    return Number.isSafeInteger(line) && line > 0 && line <= lines(path).length;
+  }
   const readingOrder: Reading[] = [];
   const add = (r: Reading) => {
     if (
@@ -122,6 +128,23 @@ export function getContext(store: Store, snapshot: Snapshot, input: Request) {
       ),
     });
   }
+  if (/定义|声明|宏|常量|枚举|标志|define|declaration/.test(term)) {
+    const defs = hits.code
+      .filter((h) =>
+        /^\s*(#\s*define|typedef|enum|struct|const)\b/.test(h.text),
+      )
+      .slice(0, 3);
+    const insertion = exact ? 1 : 0;
+    const start = readingOrder.length;
+    for (const hit of defs)
+      add({
+        path: hit.path,
+        line: hit.line,
+        reason: "声明候选",
+        excerpt: excerpt(hit.text, excerptLength),
+      });
+    readingOrder.splice(insertion, 0, ...readingOrder.splice(start));
+  }
   const knowledge = hits.knowledge.flatMap((hit) => {
     const article = store.get<KnowledgeArticle>("knowledge", hit.articleId);
     if (
@@ -130,13 +153,21 @@ export function getContext(store: Store, snapshot: Snapshot, input: Request) {
       article.snapshotId !== snapshotId
     )
       return [];
+    const ranks = new Map(
+      matchingFacts(article, parsed).map((f, i) => [f.line, i]),
+    );
     const references = article.references
-      .filter((r) => paths.has(r.path))
+      .filter((r) => paths.has(r.path) && validLine(r.path, r.line))
+      .sort(
+        (a, b) =>
+          (ranks.get(a.line) ?? Infinity) - (ranks.get(b.line) ?? Infinity),
+      )
       .slice(0, limit)
       .map(({ path, line }) => ({ path, line }));
     for (const ref of references) add({ ...ref, reason: "同版知识引用" });
     return {
       articleId: article.id,
+      articleHref: articleHref(repoId, snapshotId, article.id),
       revision: article.revision,
       title: excerpt(article.title, 100),
       status: article.status,
@@ -261,7 +292,39 @@ export function getContext(store: Store, snapshot: Snapshot, input: Request) {
     level,
     maxTokens,
     estimatedTokens: 0,
-    notice: "仅供参考，调用为静态候选，用例不代表已执行。修改前请核对工作区。",
+    notice:
+      "仅限索引范围。调用为静态候选，tests 只列相关匹配，非全库，未执行测试。未命中不能断言不存在。修改前核对工作区。",
+    coverage: {
+      indexedFiles: paths.size,
+      versionKind: snapshot.repoSync ? "scope-digest" : "git",
+      compileDb: snapshot.compileDb,
+      ...(maxTokens >= 2000
+        ? {
+            projects: snapshot.repoSync?.projects
+              .slice(0, 8)
+              .map(({ path, commit }) => ({ path, commit })),
+            scopes: scopes.slice(0, 12),
+            scopeCount: scopes.length,
+            scopeUnit: "关注路径条目（可为目录），文件数只看 indexedFiles",
+            projectCount: snapshot.repoSync?.projects.length,
+            testDocs: [...paths]
+              .filter(
+                (p) =>
+                  /(^|\/)tests?\/.*\.md$/i.test(p) &&
+                  parsed.score(p.toLowerCase()),
+              )
+              .slice(0, 3),
+          }
+        : {}),
+    },
+    buildConditions: [] as ReturnType<typeof buildEvidence>,
+    evidence: [] as {
+      path: string;
+      line: number;
+      endLine: number;
+      source: string;
+      citation: string;
+    }[],
     missing,
     truncated: false,
     readingOrder: [] as Reading[],
@@ -270,6 +333,43 @@ export function getContext(store: Store, snapshot: Snapshot, input: Request) {
     tests: [] as typeof tests,
     todos: [] as typeof todos,
   };
+  if (estimate(result) + 150 > maxTokens) {
+    result.coverage = {
+      indexedFiles: paths.size,
+      versionKind: result.coverage.versionKind,
+      compileDb: snapshot.compileDb,
+    };
+  }
+  if (maxTokens >= 2000 && level !== "summary") {
+    const terms = parsed.aliases.slice(0, 8);
+    const errorFiles = terms.length
+      ? store
+          .search(snapshotId, "#error", "", 160)
+          .filter(
+            (hit) =>
+              paths.has(hit.path) &&
+              terms.some((t) => hit.text.toLowerCase().includes(t)),
+          )
+          .map((hit) => hit.path)
+      : [];
+    const rows = buildEvidence(
+      ranked.slice(0, limit).map((h) => byId.get(h.symbolId)!),
+      symbols,
+      terms,
+      (path) => lines(path).join("\n"),
+      errorFiles,
+    );
+    const budget = estimate(result) + Math.floor(maxTokens * 0.26);
+    for (const row of rows) {
+      result.buildConditions.push(row);
+      if (estimate(result) > Math.min(budget, maxTokens - 700)) {
+        result.buildConditions.pop();
+        result.truncated = true;
+        continue;
+      }
+    }
+  }
+
   // Round-robin keeps a long list of code matches from displacing every other source.
   for (let i = 0; i < limit; i++) {
     for (const key of Object.keys(groups) as (keyof typeof groups)[]) {
@@ -282,9 +382,56 @@ export function getContext(store: Store, snapshot: Snapshot, input: Request) {
       if (estimate(result) + 3 > maxTokens) output.pop();
     }
   }
-  result.truncated = Object.entries(groups).some(
+  result.truncated ||= Object.entries(groups).some(
     ([key, items]) => items.length > result[key as keyof typeof groups].length,
   );
+  // Spend remaining space on an actual knowledge passage and short, pinned source windows.
+  if (level !== "summary" && result.knowledge.length) {
+    const best = result.knowledge[0];
+    const article = store.get<KnowledgeArticle>("knowledge", best.articleId)!;
+    const facts = matchingFacts(article, parsed);
+    const paragraphs = facts.length
+      ? facts.slice(0, 3).map((f) => f.text)
+      : article.content.split(/\n\s*\n/);
+    const passage = paragraphs
+      .map((text, i) => ({ text, i, score: parsed.score(text.toLowerCase()) }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 3)
+      .sort((a, b) => a.i - b.i)
+      .map((p) => p.text)
+      .join(" … ");
+    const original = best.excerpt;
+    best.excerpt = excerpt(
+      facts.length || article.learning ? passage : article.summary + " " + passage,
+      level === "detailed" ? 1400 : 700,
+    );
+    if (estimate(result) + 3 > maxTokens) best.excerpt = original;
+  }
+  if (level !== "summary")
+    for (const r of result.readingOrder) {
+      const file = lines(r.path);
+      if (!validLine(r.path, r.line)) continue;
+      const endLine = Math.min(
+        file.length,
+        r.endLine ?? r.line + 2,
+        r.line + (level === "detailed" ? 39 : 19),
+      );
+      const source = file.slice(r.line - 1, endLine).join("\n");
+      if (!source.trim() || endLine < r.line) continue;
+      result.evidence.push({
+        path: r.path,
+        line: r.line,
+        endLine,
+        source,
+        citation: r.path + "#L" + r.line + "-L" + endLine,
+      });
+      if (estimate(result) + 3 > maxTokens) {
+        result.evidence.pop();
+        result.truncated = true;
+      }
+    }
   result.estimatedTokens = estimate(result) + 3;
-  return result;
+  return result.buildConditions.length
+    ? result
+    : { ...result, buildConditions: undefined };
 }

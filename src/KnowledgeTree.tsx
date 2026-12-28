@@ -93,7 +93,7 @@ export default function KnowledgeTree({
             ? row.summary || row.content.slice(0, 240)
             : row.brief || row.path + ":" + row.line;
         const Icon = article
-          ? article.origin === "dsh"
+          ? article.origin !== "user"
             ? Sparkles
             : FileText
           : FileCode2;

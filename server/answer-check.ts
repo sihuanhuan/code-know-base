@@ -1,3 +1,4 @@
+import { codeLink } from "../shared/code-link.ts";
 import type { Express } from "express";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { visit } from "unist-util-visit";
@@ -52,17 +53,19 @@ function codeLinks(markdown: string) {
         : node.type === "linkReference"
           ? definitions.get(node.identifier)
           : undefined;
-    if (url?.startsWith("/code?")) links.add(url);
+    const local = url && codeLink(url);
+    if (local) links.add(local);
   });
   return [...links];
 }
 
-function checker(store: Store, c: Conversation) {
+function checker(store: Store, c: Pick<Conversation, "repoId" | "snapshotId">) {
   const repo = store.repo(c.repoId);
   const version = store.snapshot(c.snapshotId);
   const paths = new Set(version?.files);
   const counts = new Map<string, number>();
-  return (url: string): Citation => {
+  const guards = new Map<string, number[]>();
+  return (url: string, checkGuard: boolean, warnings: string[]): Citation => {
     const params = new URL(url, "http://localhost").searchParams;
     const path = params.get("path") ?? "";
     const parse = (raw: string | null) =>
@@ -93,10 +96,40 @@ function checker(store: Store, c: Conversation) {
     if (!line || !endLine || endLine < line) return result("bad-line");
     if (!counts.has(path)) {
       const content = store.file(version.id, path)?.content;
-      counts.set(path, content === undefined ? 0 : content.split("\n").length);
+      guards.set(
+        path,
+        content
+          ?.split("\n")
+          .flatMap((text, i) =>
+            /^\s*#\s*error\b/.test(text) ? [i + 1] : [],
+          ) ?? [],
+      );
+      counts.set(
+        path,
+        content === undefined
+          ? 0
+          : content.replace(/\n$/, "").split("\n").length,
+      );
     }
     const count = counts.get(path)!;
     if (!count) return result("unindexed");
+    if (checkGuard && endLine <= count) {
+      const positions = guards.get(path) ?? [];
+      const adjacent = positions.find(
+        (n) => n === line - 1 || n === endLine + 1,
+      );
+      if (adjacent && !positions.some((n) => n >= line && n <= endLine))
+        warnings.push(
+          path +
+            ":" +
+            line +
+            "–" +
+            endLine +
+            " 的相邻第 " +
+            adjacent +
+            " 行有 #error，当前引用未包含该行。",
+        );
+    }
     return result(endLine > count ? "bad-line" : "valid");
   };
 }
@@ -124,8 +157,111 @@ function materials(store: Store, c: Conversation, question?: Message) {
   return articles;
 }
 
-export function inspectAnswers(store: Store, c: Conversation) {
+export function answerAuditor(
+  store: Store,
+  c: Pick<Conversation, "repoId" | "snapshotId">,
+) {
   const check = checker(store, c);
+  const indexed = store.snapshot(c.snapshotId)?.indexedFiles;
+  const sources = new Map<string, string[]>();
+  return (answer: Pick<Message, "text" | "completedTools">) => {
+    const links = codeLinks(answer.text);
+
+    const tools = answer.completedTools;
+    // Flag explicit execution claims only. Lack of telemetry is not a failed call.
+    const warnings: string[] = [];
+    if (typeof indexed === "number") {
+      for (const m of answer.text.matchAll(
+        /(?:已索引|索引覆盖|快照共)(?:了|的|共|有|包含|\s|\*)*(\d+)\s*(?:个|份)?(?:源码|源|代码)?文件/g,
+      )) {
+        if (Number(m[1]) !== indexed)
+          warnings.push(
+            "请复核文件数。当前快照共索引 " +
+              indexed +
+              " 个文件，关注路径数与文件数可能不同。",
+          );
+      }
+    }
+    const guardLinks = new Set<string>();
+    if (answer.text.includes("#error"))
+      for (const line of answer.text.split("\n")) {
+        if (!line.includes("#error")) continue;
+        for (const match of line.matchAll(/\]\(([^)]+)\)/g)) {
+          const url = codeLink(match[1]);
+          if (url) guardLinks.add(url);
+        }
+      }
+    const citations = links
+      .slice(0, 48)
+      .map((url) => check(url, guardLinks.has(url), warnings));
+    // A valid link can stop just short of the named constant. Report nearby
+    // evidence only for explicit inline identifiers, without changing the reply.
+    const byUrl = new Map(citations.map((item) => [item.url, item]));
+    for (const match of answer.text.matchAll(/\]\(([^)\s]+)\)/g)) {
+      const url = codeLink(match[1]);
+      const ref = url && byUrl.get(url);
+      if (
+        !ref ||
+        ref.state !== "valid" ||
+        !ref.line ||
+        !ref.endLine ||
+        ref.endLine - ref.line > 200
+      )
+        continue;
+      const before =
+        answer.text
+          .slice(Math.max(0, match.index - 180), match.index)
+          .split(/[。；！？\n]/)
+          .at(-1) ?? "";
+      const name = /`([A-Z][A-Z0-9]+_[A-Z0-9_]+)`[^`\]]{0,80}$/.exec(
+        before,
+      )?.[1];
+      if (!name) continue;
+      if (!sources.has(ref.path))
+        sources.set(
+          ref.path,
+          store.file(c.snapshotId, ref.path)?.content.split("\n") ?? [],
+        );
+      const lines = sources.get(ref.path)!;
+      const token = new RegExp("\\b" + name + "\\b");
+      if (lines.slice(ref.line - 1, ref.endLine).some((l) => token.test(l)))
+        continue;
+      const first = Math.max(0, ref.line - 6);
+      const near = lines
+        .slice(first, ref.endLine + 5)
+        .findIndex((l) => token.test(l));
+      if (near >= 0)
+        warnings.push(
+          ref.path +
+            " 第 " +
+            (first + near + 1) +
+            " 行出现 " +
+            name +
+            "，当前引用 L" +
+            ref.line +
+            "–" +
+            ref.endLine +
+            " 未覆盖该标识符，请核对。",
+        );
+    }
+    if (tools)
+      for (const match of answer.text.matchAll(
+        /(?:已(?:调用|执行|使用)\s*`?)(find_tests|read_source|search|get_context|read_knowledge|calls)\b|\b(find_tests|read_source|search|get_context|read_knowledge|calls)\b`?\s*(?:无结果|未命中|返回了?|查到|没有结果)/g,
+      )) {
+        const name = match[1] ?? match[2];
+        if (!tools.includes(name))
+          warnings.push("本轮未记录到 " + name + " 成功调用，请复核相关结论。");
+      }
+    return {
+      citations,
+      omitted: links.length - citations.length,
+      warnings: [...new Set(warnings)],
+    };
+  };
+}
+
+export function inspectAnswers(store: Store, c: Conversation) {
+  const audit = answerAuditor(store, c);
   const corrections = store.db
     .prepare(
       `SELECT data FROM records WHERE kind='answer-correction'
@@ -167,13 +303,11 @@ export function inspectAnswers(store: Store, c: Conversation) {
           source: "archive",
         });
     }
-    const links = codeLinks(answer.text);
-    const citations = links.slice(0, 48).map(check);
+
     return [
       {
         messageId: answer.id,
-        citations,
-        omitted: links.length - citations.length,
+        ...audit(answer),
         corrections: corrections.filter((r) => r.messageId === answer.id),
         articles: [...articles.values()],
       },

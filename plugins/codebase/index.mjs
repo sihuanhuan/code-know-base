@@ -42,7 +42,24 @@ export function project(id, events) {
     size = 0,
     running = false,
     preset;
+  // Export only successful Codebase tool names, never arguments or results.
+  const pending = new Map();
+  const completed = new Set();
   for (const e of events) {
+    if (e.type === "turn/start" || e.type === "user/message") {
+      pending.clear();
+      completed.clear();
+    }
+    if (e.type === "tool/call" && typeof e.data?.callId === "string") {
+      const name = /^mcp__codebase__([a-z_]{1,48})$/.exec(e.data.name)?.[1];
+      if (name) pending.set(e.data.callId, name);
+    }
+    if (e.type === "tool/result") {
+      const result = e.data?.message;
+      const name = pending.get(result?.toolCallId);
+      if (name && !result.isError) completed.add(name);
+      pending.delete(result?.toolCallId);
+    }
     if (e.type === "turn/start") running = true;
     if (e.type === "turn/end") running = false;
     if (e.type === "agent-preset/selected") preset = e.data.agentPreset;
@@ -61,6 +78,7 @@ export function project(id, events) {
       role: user ? "user" : "assistant",
       key: digest(id + ":" + e.seq),
       text: value,
+      ...(!user ? { completedTools: [...completed] } : {}),
       createdAt: new Date(e.time).toISOString(),
     });
     size += value.length;
@@ -180,6 +198,7 @@ async function handle(ctx, input, res) {
     ).sessionId;
   if (!valid(id) || busy.has(id)) throw Error("busy");
   busy.add(id);
+  let instructionFile;
   try {
     const state = await observe(ctx, cwd, id, (events) => project(id, events));
     if (state.running) throw Error("busy");
@@ -196,6 +215,7 @@ async function handle(ctx, input, res) {
     const temp = join(dir, requestId + ".tmp");
     await writeFile(temp, instructions, { flag: "wx", mode: 0o600 });
     await rename(temp, join(dir, id + ".txt"));
+    instructionFile = join(dir, id + ".txt");
     send({ type: "session", sessionId: id });
     if (res.destroyed) return;
     await ctx.sessionController.prompt(
@@ -244,6 +264,7 @@ async function handle(ctx, input, res) {
           sessionId: id,
           text: last.text,
           cursor: last.key,
+          completedTools: last.completedTools,
         });
       }
       if (res.destroyed) {
@@ -254,6 +275,9 @@ async function handle(ctx, input, res) {
     }
     throw Error("timeout");
   } finally {
+    // Website methods and attachments are turn-scoped. A later 3080 turn must
+    // not inherit a stale research checklist or a previously selected method.
+    if (instructionFile) await unlink(instructionFile).catch(() => ctx.logger?.warn("Codebase instruction cleanup failed"));
     busy.delete(id);
   }
 }

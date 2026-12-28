@@ -70,7 +70,7 @@ test("HTTP MCP grants bind an isolated project, website preview and generated pr
   assert.ok(profiles.Codex.includes("args = " + JSON.stringify(spec.args)));
   const local = new Client({ name: "profile", version: "1" });
   await local.connect(new StdioClientTransport({ ...spec, cwd: data }));
-  assert.equal((await local.listTools()).tools.length, 12);
+  assert.equal((await local.listTools()).tools.length, 13);
   await local.close();
   const args = {
     snapshotId: repo.currentSnapshot,
@@ -93,7 +93,7 @@ test("HTTP MCP grants bind an isolated project, website preview and generated pr
     try {
       assert.equal(
         (await client.listTools()).tools.length,
-        key === token ? 12 : 15,
+        key === token ? 13 : 16,
       );
       const result = await client.callTool({
         name: "get_context",

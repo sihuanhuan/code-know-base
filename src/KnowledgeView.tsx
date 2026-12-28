@@ -1,3 +1,4 @@
+import LearningReview,{sourceHref} from "./LearningReview";
 import { useLayoutEffect, useState, useEffect, useMemo, useRef, useDeferredValue } from "react";
 import {
   BookOpen,
@@ -605,6 +606,11 @@ export default function KnowledgeView({
             函数讲解 <small>{symbols.filter((s) => s.brief).length}</small>
           </button>
         </div>
+        <LearningReview key={snapshot.id} snapshot={snapshot} refresh={completed} onSaved={(saved)=>{
+          setArticles(prev=>[saved,...prev.filter(a=>a.seriesId!==saved.seriesId)]);
+          selectArticle(saved);
+          onChanged?.();
+        }}/>
         <label className="library-search">
           <Search size={14} />
           <input
@@ -844,7 +850,7 @@ export default function KnowledgeView({
                   <Save size={14} />
                   {editor.articleId &&
                   articles.some(
-                    (a) => a.id === editor.articleId && a.origin === "dsh",
+                    (a) => a.id === editor.articleId && a.origin !== "user",
                   )
                     ? "保存知识文章"
                     : "保存笔记"}
@@ -1029,7 +1035,8 @@ export default function KnowledgeView({
               >
                 <article className="knowledge-article">
                   <div className="article-label">
-                    <span>{topicNames[article.topic]}</span>
+                    {article.learning && <a href={sourceHref(snapshot.repoId, article.snapshotId,article.learning)}>原会话 ↗</a>}
+                    <span>{article.learning ? "复核问答" : article.origin === "api" ? "关注区提炼" : topicNames[article.topic]}</span>
                     {repo.demo && <span>教学样例 · 非上游源码</span>}
                     {visualCount > 0 && (
                       <span className="visual-label">
@@ -1213,16 +1220,16 @@ export default function KnowledgeView({
                   )}
                   <div className="article-end">
                     <span>
-                      {article.origin === "dsh"
+                      {article.origin !== "user"
                         ? "AI 文章供理解与检索，源码证据仍是判断依据。"
                         : "个人笔记独立保存，不会被自动 AI 更新覆盖。"}
                     </span>
                     <button
                       onClick={() =>
-                        article.origin === "dsh"
+                        article.origin === "dsh" && article.topic !== "note"
                           ? generate(true)
                           : onAsk(
-                              `请帮助我核对个人笔记《${article.title}》中的结论。`,
+                              `请帮助我核对文章《${article.title}》中的结论。`,
                               article.snapshotId,
                               [
                                 {
@@ -1234,11 +1241,11 @@ export default function KnowledgeView({
                             )
                       }
                       disabled={
-                        article.origin === "dsh" &&
+                        article.origin === "dsh" && article.topic !== "note" &&
                         (busy || article.snapshotId !== snapshot.id)
                       }
                     >
-                      {article.origin === "dsh" ? (
+                      {article.origin === "dsh" && article.topic !== "note" ? (
                         <>
                           <Sparkles size={12} />
                           重新沉淀
@@ -1246,7 +1253,7 @@ export default function KnowledgeView({
                       ) : (
                         <>
                           <MessageSquare size={12} />
-                          核对笔记
+                          核对文章
                         </>
                       )}
                     </button>

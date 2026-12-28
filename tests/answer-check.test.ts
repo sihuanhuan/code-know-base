@@ -173,3 +173,61 @@ test("answer corrections are append-only and reject crossed repositories, missin
   assert.equal(rows[0].snapshotId, "old");
   assert.deepEqual(store.get("conversation", conversation.id), conversation);
 });
+
+test("DSH relative citations bind to the current snapshot and tool claims use successful calls", (t) => {
+  const { store, conversation } = setup(
+    t,
+    "[valid](src/a.c#L1-L3) [invalid](src/a.c#L318) [external](https://example.org/src/a.c#L1) `find_tests` 无结果",
+  );
+  const answer = conversation.messages[1];
+  const read = () => inspectAnswers(store, conversation).answers[0];
+  assert.deepEqual(
+    read().citations.map((c) => c.state),
+    ["valid", "bad-line"],
+  );
+  assert.deepEqual(read().warnings, []);
+  answer.completedTools = ["get_context"];
+  assert.match(read().warnings[0], /find_tests/);
+  answer.completedTools.push("find_tests");
+  assert.deepEqual(read().warnings, []);
+});
+
+test("guard audit distinguishes a valid position from a range that misses the adjacent error", (t) => {
+  const { store, conversation } = setup(t, "互斥 `#error` [guard](src/a.c#L1)");
+  store.db
+    .prepare("UPDATE files SET content=? WHERE snapshot=? AND path=?")
+    .run("#if X\n#error unsupported\n#endif", "old", "src/a.c");
+  const read = () => inspectAnswers(store, conversation).answers[0];
+  assert.equal(read().citations[0].state, "valid");
+  assert.match(read().warnings[0], /第 2 行/);
+  conversation.messages[1].text = "互斥 `#error` [guard](src/a.c#L1-L2)";
+  assert.deepEqual(read().warnings, []);
+});
+
+test("file count guard distinguishes coverage totals from folder and subset counts", (t) => {
+  const { store, conversation } = setup(t, "本快照已索引的 6 个文件");
+  store.put("snapshot", { ...store.snapshot("old")!, indexedFiles: 9 });
+  const read = () => inspectAnswers(store, conversation).answers[0].warnings;
+  assert.match(read()[0], /9 个文件/);
+  conversation.messages[1].text =
+    "快照共 9 个文件，关注 6 个路径，阅读了 3 个文件。";
+  assert.deepEqual(read(), []);
+});
+test("warn about nearby named constants missing from a valid citation", (t) => {
+  const { store, conversation } = setup(
+    t,
+    "返回 `STATUS_READY`（[来源](src/a.c#L1-L2)）",
+  );
+  store.db
+    .prepare("UPDATE files SET content=? WHERE snapshot=? AND path=?")
+    .run(
+      "int f(){\n  set_ready();\n  return STATUS_READY;\n}",
+      "old",
+      "src/a.c",
+    );
+  const read = () => inspectAnswers(store, conversation).answers[0].warnings;
+  assert.match(read()[0], /第 3 行出现 STATUS_READY/);
+  conversation.messages[1].text =
+    "返回 `STATUS_READY`（[来源](src/a.c#L1-L3)）";
+  assert.deepEqual(read(), []);
+});

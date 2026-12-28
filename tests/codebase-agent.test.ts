@@ -61,14 +61,23 @@ test("dsh stdio client stays read-only and pinned even when the repo has newer s
     }),
   );
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 12);
+  assert.equal(tools.length, 13);
   assert.ok(tools.every((tool) => tool.annotations?.readOnlyHint));
+  const pinnedSearch = await client.callTool({
+    name: "search",
+    arguments: { query: "nothing", kind: "code" },
+  });
+  assert.equal(
+    JSON.parse((pinnedSearch.content as { text: string }[])[0].text).snapshotId,
+    "before",
+  );
   const info = await client.callTool({ name: "baseline", arguments: {} });
   const raw = (info.content as { text: string }[])[0].text;
   assert.equal(JSON.parse(raw).selected.snapshotId, "before");
   assert.doesNotMatch(raw, /after/);
   for (const [name, args] of [
     ["baseline", { snapshotId: "after" }],
+    ["get_skill", { snapshotId: "after" }],
     ["search", { snapshotId: "after", query: "example" }],
     ["analyze_impact", { snapshotId: "before", fromSnapshotId: "after" }],
   ] as const) {

@@ -1,0 +1,79 @@
+.skill-layout {
+  display: grid;
+  grid-template-columns: minmax(195px, 0.58fr) minmax(350px, 1.5fr) minmax(
+      320px,
+      1fr
+    );
+  gap: 16px;
+  align-items: start;
+}
+.skill-layout .skill-nav {
+  padding: 16px 10px;
+}
+.skill-nav h3 {
+  padding-left: 10px;
+}
+.skill-nav > button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  text-align: left;
+  border: 0;
+  border-radius: 7px;
+  padding: 10px 12px;
+  background: transparent;
+  cursor: pointer;
+  color: #304560;
+  font-size: 13px;
+}
+.skill-nav > button:hover {
+  background: #f6f8fb;
+}
+.skill-nav > button[aria-pressed="true"] {
+  background: #eaf2ff;
+  color: #1c57bc;
+}
+.skill-nav b {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: #52739a;
+}
+.skill-layout .skill-edit h3 button {
+  margin-left: auto;
+}
+.skill-layout textarea {
+  width: 100%;
+  resize: vertical;
+  line-height: 1.85;
+  padding: 12px;
+  font-size: 14px;
+  margin: 6px 0 13px;
+  min-height: 140px;
+}
+.skill-layout .skill-edit textarea {
+  height: clamp(250px, 32vh, 530px);
+}
+.skill-layout h3:not(:first-child) {
+  margin: 22px 0 10px;
+}
+.skill-layout details {
+  border-top: 1px solid #e7ecf4;
+  padding: 9px 0;
+}
+.skill-layout summary {
+  cursor: pointer;
+  font-weight: 500;
+  color: #324e74;
+}
+.skill-layout p {
+  white-space: pre-wrap;
+  margin: 9px 0;
+}
+.skill-layout select {
+  width: 100%;
+  margin-bottom: 10px;
+}
+.skill-layout [role="alert"] {
+  color: #b33b24;
+}

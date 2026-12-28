@@ -67,8 +67,16 @@ test("Web host bridge binds a new workspace, keeps instructions separate and mer
         work.sessionIds.push("sid");
         return { sessionId: "sid" };
       },
-      prompt: async (req: { content: { text: string }[]; requestId: string }) =>
-        turn(req.content[0].text, "reply", req.requestId),
+      prompt: async (req: {
+        content: { text: string }[];
+        requestId: string;
+      }) => {
+        assert.equal(
+          await readFile(join(data, "dsh-instructions", "sid.txt"), "utf8"),
+          "system only",
+        );
+        turn(req.content[0].text, "reply", req.requestId);
+      },
     },
     agents: { get: () => undefined },
     sessionQuery: {
@@ -87,10 +95,9 @@ test("Web host bridge binds a new workspace, keeps instructions separate and mer
   });
   assert.equal(answer.text, "reply");
   assert.equal((await stat(join(data, "dsh-web.sock"))).mode & 0o777, 0o600);
-  assert.equal(
-    await readFile(join(data, "dsh-instructions", "sid.txt"), "utf8"),
-    "system only",
-  );
+  await assert.rejects(stat(join(data, "dsh-instructions", "sid.txt")), {
+    code: "ENOENT",
+  });
   assert.equal((await scope.list())[0].title, "hello");
   assert.deepEqual(
     (await scope.read("sid")).messages.map((m) => m.text),
@@ -118,4 +125,38 @@ test("Web host bridge binds a new workspace, keeps instructions separate and mer
   );
   assert.deepEqual(await refreshShared(store, data, first), first);
   assert.equal(first.todoId, "t");
+});
+
+test("Codebase tool evidence is scoped to a turn and excludes failed and unrelated calls", async () => {
+  const { project } = await import(
+    new URL("../plugins/codebase/index.mjs", import.meta.url).href
+  );
+  const answer = {
+    type: "assistant/message",
+    data: { message: { content: [{ type: "text", text: "answer" }] } },
+  };
+  const call = (name: string, isError: boolean) => [
+    { type: "tool/call", data: { name, callId: name, arguments: "private" } },
+    {
+      type: "tool/result",
+      data: { message: { toolCallId: name, isError, content: "private" } },
+    },
+  ];
+  const result = project(
+    "sid",
+    [
+      { type: "turn/start" },
+      ...call("mcp__codebase__read_source", false),
+      ...call("mcp__codebase__find_tests", true),
+      ...call("private", false),
+      answer,
+      { type: "turn/start" },
+      answer,
+    ].map((row, seq) => ({ ...row, seq, time: 1 })),
+  );
+  assert.deepEqual(
+    result.messages.map((m: { completedTools: string[] }) => m.completedTools),
+    [["read_source"], []],
+  );
+  assert.doesNotMatch(JSON.stringify(result), /private|find_tests/);
 });

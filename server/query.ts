@@ -6,6 +6,8 @@ const vocabulary = [
   "温控 温度 热管理 热控 thermal temperature",
   "散热 冷却 cooling thermal",
   "线程 thread",
+  "大小核 异构核 amp sched_edge cluster",
+  "超线程 同时多线程 smt hyperthread",
   "调度 调度器 sched scheduler",
   "进程 process proc",
   "任务 task",
@@ -14,6 +16,20 @@ const vocabulary = [
   "处理器 核心 cpu processor",
   "频率 调频 frequency freq",
   "电源 功耗 power",
+  "电池 battery",
+  "充电 charge charging",
+  "电压 voltage",
+  "电流 current",
+  "电量 capacity",
+  "传感器 sensor",
+  "时钟 clock",
+  "阈值 threshold",
+  "标志 flag",
+  "常量 constant",
+  "结构体 struct",
+  "枚举 enum",
+  "寄存器 register",
+  "驱动 driver",
   "休眠 睡眠 sleep suspend",
   "唤醒 wake resume",
   "中断 interrupt irq",
@@ -48,8 +64,15 @@ const segmenter = new Intl.Segmenter("zh", { granularity: "word" });
 const chinese = /\p{Script=Han}/u;
 export function parseQuery(text: string) {
   const needle = text.trim().toLowerCase();
-  const expand = chinese.test(needle);
-  const identifiers = [...new Set(needle.match(/[a-z_]\w{2,}/g) ?? [])];
+  const prose = /\s/.test(needle);
+  const expand = chinese.test(needle) || prose;
+  const identifiers = [
+    ...new Set(
+      needle.match(
+        /#(?:if|ifdef|ifndef|elif|define|error|include|pragma|undef|warning)\b|[a-z_]\w{2,}/g,
+      ) ?? [],
+    ),
+  ];
   const groups = expand
     ? vocabulary.filter((group) =>
         group.some((term) => chinese.test(term) && needle.includes(term)),
@@ -70,15 +93,25 @@ export function parseQuery(text: string) {
         groups.push([segment]);
     }
   }
-  groups.unshift(...identifiers.slice(0, 8).map((term) => [term]));
+  const terms = identifiers.filter(
+    (t) =>
+      !prose ||
+      !/^(?:what|where|which|when|how|can|with|does|explain|show|function|code|please|change|from|this|the|and|for|why|are|define|not|support|supports|supported|that)$/.test(
+        t,
+      ),
+  );
+  groups.unshift(...terms.slice(0, 8).map((term) => [term]));
   const core = groups.filter(
     (group) =>
       !modifiers.has(group[0]) && group.some((word) => !chinese.test(word)),
   );
   const required = core.length ? core : groups;
-  const aliases = required.flatMap((g) =>
-    g.filter((word) => !chinese.test(word)),
-  );
+  // Give each concept a chance before spending the lookup budget on synonyms.
+  const words = required.map((g) => g.filter((word) => !chinese.test(word)));
+  const aliases = [
+    ...words.flatMap((g) => g.slice(0, 1)),
+    ...words.flatMap((g) => g.slice(1)),
+  ];
   // Avoid a generic match such as "setState" when a subject like "温控" is present.
   function score(lower: string) {
     if (!lower) return 0;
@@ -96,7 +129,19 @@ export function parseQuery(text: string) {
     }
     return matched ? value : 0;
   }
-  return { needle, expand, identifiers, groups, aliases, score };
+  // A prose heading may name a component without the symbol's namespace.
+  const components = expand
+    ? [
+        ...new Set(
+          identifiers
+            .slice(0, 8)
+            .flatMap((id) =>
+              id.split("_").filter((t) => t.length >= 4 && t !== id),
+            ),
+        ),
+      ]
+    : [];
+  return { needle, expand, identifiers, groups, aliases, score, components };
 }
 
 export type Query = ReturnType<typeof parseQuery>;
@@ -113,8 +158,37 @@ export function rankArticles(
     .map((article) => {
       const title = article.title.toLowerCase(),
         summary = article.summary.toLowerCase(),
-        content = article.content.toLowerCase();
+        content = article.content
+          .replace(/\]\(\/code\?[^)]+\)/g, "]")
+          .toLowerCase();
       let score = q.score(title) * 6 + q.score(summary) * 3 + q.score(content);
+      if (article.learning && q.needle && article.verification === "verified" && article.status === "fresh") {
+        const key = (s:string)=>s.toLowerCase().replace(/[\s。？！?!]+/g,"");
+        const question = article.learning.question.toLowerCase();
+        if (key(question)===key(q.needle)) score+=5000;
+        else if (q.identifiers.some(term=>term.includes("_") && question.includes(term))) score+=350;
+      }
+      if (score > 0)
+        score +=
+          q.identifiers.filter((id) => id.includes("_") && content.includes(id))
+            .length *
+            300 +
+          q.components.filter((word) => title.includes(word)).length * 45;
+      if (
+        article.origin === "api" &&
+        q.identifiers.some(
+          (term) =>
+            term.includes("_") &&
+            article.references[0]?.path.toLowerCase().split("/").includes(term),
+        )
+      )
+        score +=
+          400 +
+          (q.groups.some((group) =>
+            group.some((word) => chinese.test(word) && content.includes(word)),
+          )
+            ? 100
+            : 0);
       if (fallback) {
         if (title && q.needle.includes(title)) score += 100;
         for (const term of q.identifiers.slice(0, 30))
@@ -133,6 +207,10 @@ export function rankArticles(
           Number(b.article.status === "stale") ||
         b.article.createdAt.localeCompare(a.article.createdAt),
     );
+}
+
+export function articleHref(repo: string, snapshot: string, article: string) {
+  return "/knowledge?" + new URLSearchParams({ repo, snapshot, article });
 }
 
 export function articleHit(a: KnowledgeArticle, q: Query) {
@@ -159,6 +237,35 @@ export function articleHit(a: KnowledgeArticle, q: Query) {
     line: 1,
     revision: a.revision,
     origin: a.origin,
-    text: text.slice(start, start + 240),
+    text:
+      matchingFacts(a, q)[0]?.text.slice(0, 240) ??
+      text.slice(start, start + 240),
   };
+}
+
+// Keep the question, answer and its source line together for generated articles.
+export function matchingFacts(article: KnowledgeArticle, q: Query) {
+  if (article.origin !== "api") return [];
+  return Array.from(
+    article.content.matchAll(
+      /^\*\*(.+?)\*\*\n\n(.+?) \[L(\d+)\]\(\/code\?[^)]+\)/gm,
+    ),
+    (m) => {
+      const text = m[1] + " " + m[2];
+      const lower = text.toLowerCase();
+      return {
+        text,
+        line: Number(m[3]),
+        score:
+          q.score(lower) +
+          q.identifiers.filter((t) => lower.includes(t)).length * 100 +
+          q.groups.filter((group) =>
+            group.some((word) => chinese.test(word) && lower.includes(word)),
+          ).length *
+            15,
+      };
+    },
+  )
+    .filter((f) => f.score > 0)
+    .sort((a, b) => b.score - a.score);
 }

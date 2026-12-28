@@ -169,3 +169,28 @@ test("literal identifiers and file paths stay exact, with no single-word expansi
   assert.equal(short.code[0].text, "温控");
   assert.equal(store.search(snap.id, "温控", "core-other").length, 0);
 });
+
+test("mixed identifier searches surface a source line for each term before indirect matches", (t) => {
+  const { store, snap } = setup(t);
+  const matches = searchSnapshot(store, snap, {
+    query: "setThermalState thread_schedule",
+    limit: 2,
+  });
+  assert.deepEqual(
+    new Set(matches.symbols.map((s) => s.title)),
+    new Set(["setThermalState", "thread_schedule"]),
+  );
+  assert.match(matches.code.map((r) => r.text).join(" "), /setThermalState/);
+  assert.match(matches.code.map((r) => r.text).join(" "), /thread_schedule/);
+  const scoped = searchSnapshot(store, snap, {
+    query: "setThermalState thread_schedule",
+    prefix: "core/sched.c",
+    limit: 5,
+  });
+  assert.ok(scoped.code.every((r) => r.path === "core/sched.c"));
+  assert.equal(
+    searchSnapshot(store, snap, { query: "absent_one absent_two", limit: 5 })
+      .code.length,
+    0,
+  );
+});

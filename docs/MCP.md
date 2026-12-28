@@ -86,7 +86,7 @@ codex mcp add codebase --env COOLDEVICE_DATA=/srv/codebase/data -- \
 
 ## 工具与权限
 
-默认提供 12 项只读工具。上文的五项基础查询配合下文的 `get_context` 和 `check_freshness` 使用。[图谱工具](GRAPH-TOOLS.md)另提供 `get_module_overview`、`get_symbol_context`、`analyze_impact`、`find_tests` 和 `find_decisions`。静态候选需结合开发目录实际版本复核。
+默认提供 13 项只读工具。上文的五项基础查询配合下文的 `get_context` 和 `check_freshness` 使用。[图谱工具](GRAPH-TOOLS.md)另提供 `get_module_overview`、`get_symbol_context`、`analyze_impact`、`find_tests` 和 `find_decisions`。静态候选需结合开发目录实际版本复核。
 
 本机显式添加 `--proposals` 或远程单独授权后增加 `propose_knowledge`、`propose_test`、`propose_verification`。在网站 `/proposals` [核对提案](AGENT-PROPOSALS.md)。客户端没有审批、发布和执行权限。升级时先由网站迁移数据库，MCP 进程只连接已有库。
 
@@ -114,7 +114,7 @@ node -e 'const c=require("node:crypto"), t=c.randomBytes(32).toString("hex"); co
 
 例如，Codex 可在客户端安全环境中设置独立变量 `CODEBASE_MCP_TOKEN`，再运行 `codex mcp add codebase-remote --url https://codebase.example.org/mcp --bearer-token-env-var CODEBASE_MCP_TOKEN`。将域名换成实际部署域名。启动客户端的进程也必须能读取该变量。
 
-服务采用无状态 POST，拒绝带 Origin 的请求和批量请求。关闭时返回 404，凭据无效或绑定工程不存在返回 401，浏览器来源返回 403。最多同时处理 8 个请求，遇到 429 请降低并发。先调用 tools/list 确认只读配置返回 12 项，启用提案后返回 15 项，再核对 baseline 的工程和版本。
+服务采用无状态 POST，拒绝带 Origin 的请求和批量请求。关闭时返回 404，凭据无效或绑定工程不存在返回 401，浏览器来源返回 403。最多同时处理 8 个请求，遇到 429 请降低并发。先调用 tools/list 确认只读配置返回 13 项，启用提案后返回 16 项，再核对 baseline 的工程和版本。
 
 ## 任务上下文与开发工作区核对
 
@@ -133,6 +133,22 @@ node -e 'const c=require("node:crypto"), t=c.randomBytes(32).toString("hex"); co
 ```
 
 可选 level 为 summary、standard、detailed，每类最多返回 2、5、10 项。maxTokens 可选范围为 512 到 24000，默认 4000。estimatedTokens 以 JSON 的 UTF-8 字节数除以二粗估。missing 列出本次未检索到的类别，truncated 表示部分结果因数量或预算被省略。可按 readingOrder 的位置和 symbolId 继续使用 read_source、calls 和 read_knowledge。调用候选以第一项函数为中心，测试用例只表明存在相关验证资产。
+
+优先阅读同版 `knowledge` 的状态和相关段落，再用 `evidence` 中的索引原文核对。标准与详细模式在剩余预算内提供源码窗口。直接复用 `citation` 作为 Markdown 链接目标。检查 `coverage.indexedFiles`、编译数据库状态和关注范围。预算充足时最多显示 12 项范围、8 个子仓和 3 份相关测试文档，按总数判断是否省略。Repo 的顶层 commit 是范围指纹，子仓 Git SHA 见 projects，完整列表用 baseline。测试文档、匹配用例和实际执行结果分别判断。
+
+`search` 可以用空格组合多个标识符。原文优先，允许部分匹配，返回的 terms 表示检索词，不能据此认定每个词都已命中。单个标识符保留原文搜索。prefix 可限定符号、文件与代码的目录或文件路径，知识仍按快照召回。多词查询保留 #error 等预处理指令并优先返回同一行共同匹配。知识引用使用 articleHref，源码引用使用 citation。
+
+由 DSH 预设通过 --snapshot 绑定的只读查询可以省略 snapshotId，显式传入其他快照仍会被拒绝。未绑定的客户端仍需传入 snapshotId。
+
+标准和详细上下文在预算至少 2000 时尝试返回 buildConditions。它从候选源码中提取条件编译分支、同名实现和相关 #error，最多查看 10 个候选文件并保留 10 条条件。get_symbol_context 也会返回相关条件。nestedUnderSameParent 给出一个受同一外层条件约束的后续简单分支示例。可以用对应的 citation 核对嵌套关系，不能据此断言全局宏定义之间必然存在依赖。按词法跟踪嵌套和续行，不求值宏、不展开 include，不能据此认定设备配置或穷尽所有分支。未返回该字段只表示当前检索或预算下没有可展示的条件。
+
+读取同文件的多个区间可用以下方式，ranges 与顶层 line/count 互斥。
+
+```json
+{"snapshotId":"替换为快照 ID","path":"src/example.c","ranges":[{"line":10,"count":30},{"line":120,"count":260}]}
+```
+
+最多 12 个区间，合并重叠与相邻部分，每页至多 200 行。需要读完时将 remaining 原样作为下一页 ranges，空数组表示已读完请求区间。单段返回的 nextLine 指向文件中的后续行，可能超出本次请求。returnedLines 按实际源码行计算，兼容旧版的单段 lines 在文件末尾可能包含用于还原末尾换行的空串。
 
 3. 在开发机的 Codebase 项目根目录运行下列只读命令，替换路径和 ID。命令输出一份可直接作为 `check_freshness` 入参的 JSON，不会提交给服务器。开发机不需要访问知识库数据库。
 
@@ -160,3 +176,7 @@ npm run --silent fingerprint -- \
 5. 对 changed 或 unknown 的对象先回到本地源码核实。即使所有摘要一致，修改前也应阅读实际工作区。不要把基线查询当作开发目录未提交 diff 的来源。
 
 检索性能可用[本地评测框架](BENCHMARK.md)复现。
+
+## 项目分析规则
+
+`get_skill` 省略 id 时列出当前工程启用的只读分析方法，指定 `engineering-qa`、`architecture-research` 或 `change-impact` 时读取对应正文和版本。通用客户端需要提供 snapshotId。固定快照的 DSH 客户端可以省略 snapshotId，get_context 在上下文预算允许时附上匹配的 analysisSkill。方法仅用于指导分析，不授予额外权限。详见 [工程 Skill](SKILLS.md)。

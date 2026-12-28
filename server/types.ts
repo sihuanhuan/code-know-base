@@ -93,6 +93,7 @@ export interface Todo {
   updatedAt: string;
 }
 export interface Message {
+  completedTools?: string[];
   id: string;
   role: "user" | "assistant";
   text: string;
@@ -339,7 +340,7 @@ export interface KnowledgeArticle {
   summary: string;
   content: string;
   references: KnowledgeReference[];
-  origin: "dsh" | "user";
+  origin: "dsh" | "api" | "user";
   /** AI provenance stays intact after a human checks or edits the article. */
   verification?: "ai" | "partial" | "verified";
   verifiedAt?: string | null;
@@ -348,6 +349,7 @@ export interface KnowledgeArticle {
   contextHash: string;
   sessionId: string | null;
   createdAt: string;
+  learning?: {question:string; kind:"native"|"conversation";chat:string};
   conversationSources?: {
     conversationId: string;
     messageIds: string[];
